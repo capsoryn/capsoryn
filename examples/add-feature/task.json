@@ -1,0 +1,6 @@
+{
+  "goal": "Create calc.py with a function add(a, b) that returns a + b, and test_calc.py with unittest tests for it.",
+  "acceptance": {"command": "python -m unittest -v", "timeout_s": 120},
+  "constraints": ["Standard library only."],
+  "budget": {"max_steps": 12}
+}

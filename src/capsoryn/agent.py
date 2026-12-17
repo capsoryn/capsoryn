@@ -1,0 +1,171 @@
+"""The agent loop: ask the model, run its tool calls, record everything, repeat."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from .canonical import sha256_hex
+from .capsule import Capsule, CapsuleError
+from .gateway import ModelError, get_model
+from .redact import redact
+from .sandbox import make_sandbox
+from .tools import TOOLS, execute
+
+DEFAULT_MAX_STEPS = 30
+PREVIEW = 400
+
+SYSTEM_PROMPT = """You are an autonomous software agent working inside a sandboxed workspace \
+(/workspace, no network). Use the tools to complete the task. Work in small steps, check your \
+work by running commands, and call `finish` with a short summary when the task is complete."""
+
+
+@dataclass
+class RunResult:
+    status: str  # completed | failed | budget_exceeded | interrupted
+    reason: str
+    steps: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    acceptance_passed: bool | None
+
+
+def task_prompt(task: dict) -> str:
+    parts = [f"Task:\n{task['goal']}"]
+    if task.get("constraints"):
+        parts.append("Constraints:\n" + "\n".join(f"- {c}" for c in task["constraints"]))
+    if task.get("acceptance"):
+        parts.append(f"Success check (must exit 0): `{task['acceptance']['command']}`")
+    return "\n\n".join(parts)
+
+
+def run(
+    cap: Capsule,
+    sandbox_kind: str = "docker",
+    max_steps: int | None = None,
+    on_event: Callable[[dict], None] | None = None,
+) -> RunResult:
+    emit = on_event or (lambda ev: None)
+
+    def log(type_: str, data: dict) -> dict:
+        ev = cap.events.append(type_, data)
+        emit(ev)
+        return ev
+
+    with cap.lock():
+        m = cap.manifest
+        if m["status"] in ("completed",):
+            raise CapsuleError(f"capsule {m['name']!r} is already {m['status']}")
+        task = cap.task
+        budget = task.get("budget", {})
+        limit_steps = max_steps or budget.get("max_steps") or DEFAULT_MAX_STEPS
+        model = get_model(m["model"], base_dir=cap.root)
+        sandbox = make_sandbox(sandbox_kind, cap.workspace, m)
+
+        if not cap.transcript():
+            cap.add_message({"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]})
+            cap.add_message({"role": "user", "content": [{"type": "text", "text": task_prompt(task)}]})
+
+        cap.update_manifest(status="running")
+        log("run_started", {"model": model.name, "sandbox": sandbox_kind})
+        t0 = time.monotonic()
+        steps = in_tok = out_tok = 0
+        cost = 0.0
+        status, reason, finished = "failed", "", False
+        interrupted: BaseException | None = None
+        passed = None
+        try:
+            sandbox.start()
+            while not finished:
+                if steps >= limit_steps:
+                    status, reason = "budget_exceeded", f"max_steps {limit_steps} reached"
+                    break
+                if budget.get("max_tokens") and in_tok + out_tok >= budget["max_tokens"]:
+                    status, reason = "budget_exceeded", f"max_tokens {budget['max_tokens']} reached"
+                    break
+                if budget.get("max_usd") is not None and cost >= budget["max_usd"] > 0:
+                    status, reason = "budget_exceeded", f"max_usd {budget['max_usd']} reached"
+                    break
+                if budget.get("max_wall_s") and time.monotonic() - t0 >= budget["max_wall_s"]:
+                    status, reason = "budget_exceeded", f"max_wall_s {budget['max_wall_s']} reached"
+                    break
+
+                try:
+                    turn = model.complete(cap.transcript(), TOOLS)
+                except ModelError as e:
+                    log("error", {"where": "model", "message": redact(str(e))[:2000]})
+                    status, reason = "failed", f"model error: {redact(str(e))}"
+                    break
+                steps += 1
+                in_tok += turn.input_tokens
+                out_tok += turn.output_tokens
+                cost += turn.cost_usd
+                log("model_call", {
+                    "model": turn.model, "input_tokens": turn.input_tokens,
+                    "output_tokens": turn.output_tokens, "cost_usd": turn.cost_usd,
+                    "latency_ms": turn.latency_ms, "finish": turn.finish,
+                })  # fmt: skip
+
+                msg: dict = {"role": "assistant", "content": [], "model": turn.model}
+                if turn.text:
+                    msg["content"] = [{"type": "text", "text": turn.text}]
+                if turn.tool_calls:
+                    msg["tool_calls"] = [
+                        {"id": c.id, "name": c.name, "arguments": c.arguments}
+                        for c in turn.tool_calls
+                    ]
+                cap.add_message(msg)
+
+                if not turn.tool_calls:
+                    # Model replied without acting; nudge it so the loop can't stall silently.
+                    cap.add_message({"role": "user", "content": [{"type": "text", "text":
+                        "Continue with the tools, or call `finish` if the task is complete."}]})
+                    continue
+
+                for c in turn.tool_calls:
+                    log("tool_call", {"id": c.id, "name": c.name, "arguments": c.arguments})
+                    res = execute(c.name, c.arguments, cap.workspace, sandbox)
+                    log("tool_result", {
+                        "id": c.id, "ok": res.ok, "output_sha256": sha256_hex(res.output),
+                        "output_preview": res.output[:PREVIEW],
+                    })  # fmt: skip
+                    cap.add_message({
+                        "role": "tool", "tool_call_id": c.id,
+                        "content": [{"type": "text", "text": res.output}],
+                    })  # fmt: skip
+                    if res.finished:
+                        finished = True
+                        reason = res.output
+
+            if finished:
+                acc = task.get("acceptance")
+                if acc:
+                    r = sandbox.exec(acc["command"], float(acc.get("timeout_s", 300)))
+                    passed = r.exit_code == 0
+                    log("acceptance", {
+                        "command": acc["command"], "exit_code": r.exit_code, "passed": passed,
+                        "output_preview": r.output[-PREVIEW:],
+                    })  # fmt: skip
+                    status = "completed" if passed else "failed"
+                    if not passed:
+                        reason = f"acceptance check failed (exit {r.exit_code})"
+                else:
+                    status = "completed"
+        except KeyboardInterrupt as e:
+            status, reason, interrupted = "interrupted", "stopped by user", e
+        except Exception as e:
+            msg = redact(f"{type(e).__name__}: {e}")
+            log("error", {"where": "runtime", "message": msg[:2000]})
+            status, reason, interrupted = "failed", msg, e
+        finally:
+            sandbox.stop()
+
+        manifest_status = {"completed": "completed", "budget_exceeded": "paused",
+                           "interrupted": "paused"}.get(status, "failed")
+        log("run_ended", {"status": status, "reason": reason[:500], "steps": steps})
+        cap.update_manifest(status=manifest_status)
+        if interrupted is not None and not isinstance(interrupted, KeyboardInterrupt):
+            raise interrupted
+        return RunResult(status, reason, steps, in_tok, out_tok, cost, passed)

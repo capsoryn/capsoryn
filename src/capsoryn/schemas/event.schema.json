@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-capsule:0.1:event",
+  "title": "Agent Capsule event (v0.1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "seq",
+    "ts",
+    "type",
+    "data",
+    "prev_hash",
+    "hash"
+  ],
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "type": {
+      "anyOf": [
+        {
+          "enum": [
+            "capsule_created",
+            "run_started",
+            "run_ended",
+            "model_call",
+            "tool_call",
+            "tool_result",
+            "acceptance",
+            "checkpoint",
+            "model_switch",
+            "fork",
+            "migrate",
+            "human_input",
+            "error"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^x-[a-z0-9_.-]+$"
+        }
+      ]
+    },
+    "data": {
+      "type": "object"
+    },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

@@ -1,0 +1,200 @@
+"""`capsoryn` command line."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from . import SPEC_VERSION, __version__
+from .agent import run as run_agent
+from .capsule import DEFAULT_IMAGE, Capsule, CapsuleError, capsules_dir, home
+from .events import merkle_root
+from .gateway import ModelError
+from .sandbox import DockerSandbox, SandboxError
+
+app = typer.Typer(no_args_is_help=True, add_completion=False, help="Portable AI agent runtime.")
+
+ENV_KEYS = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+}
+
+
+def fail(msg: str, code: int = 1) -> None:
+    typer.secho(f"error: {msg}", fg="red", err=True)
+    raise typer.Exit(code)
+
+
+def open_capsule(name: str) -> Capsule:
+    try:
+        return Capsule.open(name)
+    except CapsuleError as e:
+        fail(str(e))
+        raise  # unreachable
+
+
+@app.command()
+def version() -> None:
+    """Print runtime and spec versions."""
+    typer.echo(f"capsoryn {__version__} (capsule spec {SPEC_VERSION})")
+
+
+@app.command()
+def doctor() -> None:
+    """Check the local environment."""
+    ok = True
+    d_ok, d_msg = DockerSandbox.available()
+    typer.echo(f"[{'ok' if d_ok else 'FAIL'}] sandbox: {d_msg}")
+    ok &= d_ok
+    typer.echo(f"[{'ok' if shutil.which('git') else 'FAIL'}] git")
+    ok &= bool(shutil.which("git"))
+    h = home()
+    try:
+        capsules_dir().mkdir(parents=True, exist_ok=True)
+        writable = os.access(capsules_dir(), os.W_OK)
+    except OSError:
+        writable = False
+    typer.echo(f"[{'ok' if writable else 'FAIL'}] data dir: {h}")
+    ok &= writable
+    for prov, var in ENV_KEYS.items():
+        state = "set" if os.environ.get(var) else "not set (only needed for that provider)"
+        typer.echo(f"[{'ok' if os.environ.get(var) else 'warn'}] {prov} key ({var}): {state}")
+    if not ok:
+        raise typer.Exit(1)
+
+
+@app.command()
+def new(
+    name: str,
+    goal: Annotated[str | None, typer.Option(help="Task goal (or use --task).")] = None,
+    task: Annotated[Path | None, typer.Option(help="Path to a task.json.")] = None,
+    model: Annotated[str, typer.Option(help="Model id, e.g. anthropic/claude-sonnet-5-5.")] = "fake",
+    acceptance: Annotated[str | None, typer.Option(help="Success command (exit 0).")] = None,
+    seed: Annotated[Path | None, typer.Option(help="Directory to copy into the workspace.")] = None,
+    script: Annotated[
+        Path | None, typer.Option(help="Fake-model script; copied into the capsule.")
+    ] = None,
+    image: Annotated[str, typer.Option(help="Sandbox image.")] = DEFAULT_IMAGE,
+) -> None:
+    """Create a capsule."""
+    if bool(goal) == bool(task):
+        fail("give exactly one of --goal or --task")
+    if task:
+        try:
+            t = json.loads(task.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            fail(f"cannot read task file: {e}")
+    else:
+        t = {"goal": goal}
+    if acceptance:
+        t["acceptance"] = {"command": acceptance, "timeout_s": 300}
+    if seed and not seed.is_dir():
+        fail(f"seed {seed} is not a directory")
+    if script:
+        if not model.startswith("fake"):
+            fail("--script only applies to the fake model")
+        model = "fake:fake-script.json"
+    try:
+        cap = Capsule.create(name, t, model, image=image, seed=seed)
+    except CapsuleError as e:
+        fail(str(e))
+    if script:
+        shutil.copyfile(script, cap.root / "fake-script.json")
+    typer.echo(f"created {name} ({cap.manifest['capsule_id']}) at {cap.root}")
+
+
+@app.command("run")
+def run_cmd(
+    name: str,
+    sandbox: Annotated[str, typer.Option(help="docker | unsafe-local")] = "docker",
+    max_steps: Annotated[int | None, typer.Option(help="Override the step budget.")] = None,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
+) -> None:
+    """Run (or continue) a capsule's agent."""
+    cap = open_capsule(name)
+    if sandbox == "unsafe-local":
+        typer.secho("warning: unsafe-local runs commands directly on this machine",
+                    fg="yellow", err=True)
+
+    def show(ev: dict) -> None:
+        if quiet:
+            return
+        d, t = ev["data"], ev["type"]
+        if t == "model_call":
+            line = f"{d['model']}  in={d['input_tokens']} out={d['output_tokens']}"
+        elif t == "tool_call":
+            arg = json.dumps(d["arguments"], ensure_ascii=False)
+            line = f"{d['name']} {arg[:100]}{'…' if len(arg) > 100 else ''}"
+        elif t == "tool_result":
+            line = ("ok " if d["ok"] else "ERR ") + d["output_preview"].splitlines()[0][:100] \
+                if d["output_preview"] else ("ok" if d["ok"] else "ERR")
+        elif t == "acceptance":
+            line = f"{d['command']} -> exit {d['exit_code']} ({'PASS' if d['passed'] else 'FAIL'})"
+        else:
+            line = json.dumps(d, ensure_ascii=False)[:120]
+        typer.echo(f"#{ev['seq']:<4} {t:<12} {line}")
+
+    try:
+        r = run_agent(cap, sandbox_kind=sandbox, max_steps=max_steps, on_event=show)
+    except (CapsuleError, SandboxError, ModelError) as e:
+        fail(str(e))
+    color = "green" if r.status == "completed" else "yellow" if r.status != "failed" else "red"
+    typer.secho(
+        f"{r.status}: {r.reason.strip()[:200]} | steps={r.steps} tokens={r.input_tokens}"
+        f"+{r.output_tokens} cost=${r.cost_usd:.4f}",
+        fg=color,
+    )
+    if r.status == "failed":
+        raise typer.Exit(2)
+
+
+@app.command("ls")
+def ls() -> None:
+    """List capsules."""
+    caps = Capsule.list_all()
+    if not caps:
+        typer.echo(f"no capsules in {capsules_dir()}")
+        return
+    for c in caps:
+        m = c.manifest
+        typer.echo(f"{m['name']:<24} {m['status']:<10} {m['model']:<32} {m['updated_at'][:19]}")
+
+
+@app.command()
+def show(name: str, events: Annotated[int, typer.Option(help="Last N events.")] = 10) -> None:
+    """Show a capsule's manifest and recent events."""
+    cap = open_capsule(name)
+    typer.echo(json.dumps(cap.manifest, indent=2))
+    for ev in cap.events.read()[-events:]:
+        typer.echo(f"#{ev['seq']:<4} {ev['ts'][:19]} {ev['type']:<12} "
+                   f"{json.dumps(ev['data'], ensure_ascii=False)[:100]}")
+
+
+@app.command()
+def validate(name: str) -> None:
+    """Validate a capsule against the Agent Capsule spec."""
+    problems = open_capsule(name).validate()
+    if problems:
+        for p in problems:
+            typer.secho(p, fg="red")
+        raise typer.Exit(1)
+    typer.secho(f"valid (spec {SPEC_VERSION})", fg="green")
+
+
+@app.command()
+def verify(name: str) -> None:
+    """Check the event log's hash chain."""
+    cap = open_capsule(name)
+    v = cap.events.verify()
+    if not v.ok:
+        typer.secho(f"BROKEN at seq {v.bad_seq}: {v.reason}", fg="red")
+        raise typer.Exit(1)
+    root = merkle_root([e["hash"] for e in cap.events.read()])
+    typer.secho(f"intact: {v.count} events, root {root}", fg="green")

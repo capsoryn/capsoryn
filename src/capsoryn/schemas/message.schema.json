@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-capsule:0.1:message",
+  "title": "Agent Capsule message (v0.1)",
+  "type": "object",
+  "required": [
+    "role",
+    "content"
+  ],
+  "properties": {
+    "role": {
+      "enum": [
+        "system",
+        "user",
+        "assistant",
+        "tool"
+      ]
+    },
+    "content": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "tool_calls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "arguments"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "tool_call_id": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ext": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "tool"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "tool_call_id"
+        ]
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "properties": {
+            "role": {
+              "const": "assistant"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "tool_calls"
+          ]
+        }
+      }
+    }
+  ]
+}

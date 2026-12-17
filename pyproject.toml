@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "capsoryn"
+version = "0.0.1"
+description = "Portable AI agent runtime built on the Agent Capsule format"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+  "typer>=0.12",
+  "jsonschema>=4.22",
+  "litellm>=1.50",          # MIT core only; never import litellm_enterprise
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+capsoryn = "capsoryn.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/capsoryn"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["docker: needs a running Docker daemon"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
