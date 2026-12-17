@@ -179,3 +179,12 @@ def test_ledger_rules(tmp_path):
         led.grant("not-an-address", 1)
     with pytest.raises(LedgerError):
         led.grant(addr, -1)
+
+
+def test_short_runs_are_never_free():
+    from capsoryn.server import charge_usd
+
+    for usd in (1e-9, 1.4e-7, 4e-6, 0.0000015):
+        assert charge_usd(usd) >= usd and charge_usd(usd) > 0
+    assert charge_usd(2e-6) == 2e-6  # exact amounts are not bumped
+    assert charge_usd(0) == 0

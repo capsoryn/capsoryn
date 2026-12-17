@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import secrets
 import subprocess
@@ -87,6 +88,11 @@ class SiweBody(BaseModel):
 # ------------------------------------------------------------------ app
 
 
+def charge_usd(usd: float) -> float:
+    """Round a cost up to the next micro-dollar. Rounding down would make short runs free."""
+    return math.ceil(usd * 1e6 - 1e-9) / 1e6
+
+
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or Config()
     app = FastAPI(title="Capsoryn", version=__version__)
@@ -161,7 +167,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if ledger is not None and addr is not None:
                 m = meter(cap, since_seq=start_seq)
                 usd = m["model_cost_usd"] + m["sandbox_seconds"] / 3600 * cfg.sandbox_usd_per_hour
-                ledger.debit(addr, round(usd, 6), cap.root.name,
+                ledger.debit(addr, charge_usd(usd), cap.root.name,
                              f"{m['model_calls']} model calls, {m['sandbox_seconds']}s sandbox")
 
         threading.Thread(target=settle, daemon=True).start()

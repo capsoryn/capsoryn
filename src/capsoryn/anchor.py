@@ -34,7 +34,8 @@ NETWORKS: dict[str, dict] = {
         "chain_id": 46630,
         "rpc": "https://rpc.testnet.chain.robinhood.com",
         "explorer": "https://explorer.testnet.chain.robinhood.com",
-        "registry": None,
+        # capsoryn-contracts ReceiptRegistry, deployed 2026-12-17, source verified
+        "registry": "0x07b3205dC7f1aC7C7fa8492445d9544B6553c2Cb",
     },
     "rh-mainnet": {
         "chain_id": 4663,
