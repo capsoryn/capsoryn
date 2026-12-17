@@ -139,6 +139,107 @@ class UnsafeLocalSandbox:
         pass
 
 
+class E2BSandbox:
+    """Runs commands in an E2B cloud sandbox (`pip install 'capsoryn[e2b]'`, E2B_API_KEY).
+
+    The capsule's workspace on this machine stays the source of truth: before each
+    command it is uploaded, and afterwards the remote result is downloaded back, so
+    checkpoints, file tools and export work exactly as with Docker.
+    """
+
+    REMOTE = "/home/user/workspace"
+
+    def __init__(self, workspace: Path, capsule_id: str = "", template: str | None = None,
+                 client_factory=None):
+        self.workspace = workspace.resolve()
+        self.capsule_id = capsule_id
+        self.template = template or os.environ.get("CAPSORYN_E2B_TEMPLATE") or None
+        self._factory = client_factory
+        self.sbx = None
+
+    def start(self) -> None:
+        factory = self._factory
+        if factory is None:
+            try:
+                from e2b import Sandbox as _E2B
+            except ImportError as e:
+                raise SandboxError("E2B sandbox needs: pip install 'capsoryn[e2b]'") from e
+            if not os.environ.get("E2B_API_KEY"):
+                raise SandboxError("E2B sandbox needs E2B_API_KEY in the environment")
+            factory = _E2B.create
+        try:
+            self.sbx = factory(template=self.template, timeout=3600, allow_internet_access=False,
+                               metadata={"capsoryn_capsule": self.capsule_id})
+        except Exception as e:
+            raise SandboxError(f"could not start E2B sandbox: {type(e).__name__}: {e}") from e
+        self._run(f"mkdir -p {self.REMOTE}", 60, cwd=None)
+
+    def _run(self, cmd: str, timeout: float, cwd: str | None = REMOTE) -> ExecResult:
+        try:
+            r = self.sbx.commands.run(cmd, cwd=cwd, timeout=timeout)
+            return ExecResult(r.exit_code, (r.stdout or "") + (r.stderr or ""))
+        except Exception as e:
+            code = getattr(e, "exit_code", None)
+            if code is not None:  # CommandExitException carries the result
+                return ExecResult(code, (getattr(e, "stdout", "") or "") + (getattr(e, "stderr", "") or ""))
+            if "Timeout" in type(e).__name__:
+                return ExecResult(124, f"[timed out after {timeout}s]", timed_out=True)
+            raise SandboxError(f"E2B error: {type(e).__name__}: {e}") from e
+
+    def _push(self) -> None:
+        import io
+        import tarfile
+
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for p in sorted(self.workspace.iterdir()):
+                if p.name != ".git":
+                    tar.add(p, arcname=p.name)
+        self.sbx.files.write("/tmp/capsoryn-in.tgz", buf.getvalue())
+        r = self._run(f"find {self.REMOTE} -mindepth 1 -delete && "
+                      f"tar -xzf /tmp/capsoryn-in.tgz -C {self.REMOTE}", 300)
+        if r.exit_code != 0:
+            raise SandboxError(f"E2B upload failed: {r.output[:300]}")
+
+    def _pull(self) -> None:
+        import io
+        import tarfile
+
+        r = self._run(f"tar -czf /tmp/capsoryn-out.tgz -C {self.REMOTE} --exclude=./.git .", 300)
+        if r.exit_code != 0:
+            raise SandboxError(f"E2B download failed: {r.output[:300]}")
+        data = self.sbx.files.read("/tmp/capsoryn-out.tgz", format="bytes")
+        for p in self.workspace.iterdir():
+            if p.name == ".git":
+                continue
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+        with tarfile.open(fileobj=io.BytesIO(bytes(data)), mode="r:gz") as tar:
+            tar.extractall(self.workspace, filter="data")
+
+    def exec(self, command: str, timeout_s: float = 120) -> ExecResult:
+        if self.sbx is None:
+            raise SandboxError("sandbox not started")
+        import shlex
+
+        t = max(1, int(timeout_s))
+        self._push()
+        r = self._run(f"timeout -s KILL {t} sh -c {shlex.quote(command)}", t + 15)
+        if r.exit_code == 137:
+            r = ExecResult(124, r.output + f"\n[killed: timeout {t}s or out of memory]", True)
+        self._pull()
+        return ExecResult(r.exit_code, _clip(r.output), r.timed_out)
+
+    def stop(self) -> None:
+        if self.sbx is not None:
+            try:
+                self.sbx.kill()
+            finally:
+                self.sbx = None
+
+
 def cleanup_orphans(capsule_id: str) -> int:
     """Remove containers left behind by a run of this capsule that died (e.g. kill -9)."""
     if not shutil.which("docker"):
@@ -158,6 +259,8 @@ def make_sandbox(kind: str, workspace: Path, manifest: dict) -> Sandbox:
         sb = manifest["sandbox"]
         return DockerSandbox(workspace, sb["image"], sb["network"], label=manifest["name"][:20],
                              capsule_id=manifest["capsule_id"])
+    if kind == "e2b":
+        return E2BSandbox(workspace, capsule_id=manifest["capsule_id"])
     if kind == "unsafe-local":
         return UnsafeLocalSandbox(workspace)
-    raise SandboxError(f"unknown sandbox {kind!r} (use 'docker' or 'unsafe-local')")
+    raise SandboxError(f"unknown sandbox {kind!r} (use 'docker', 'e2b' or 'unsafe-local')")

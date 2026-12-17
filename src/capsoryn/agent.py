@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from . import checkpoint
 from .canonical import sha256_hex
 from .capsule import Capsule, CapsuleError
+from .context import build_view
 from .gateway import ModelError, get_model
 from .redact import redact
 from .sandbox import cleanup_orphans, make_sandbox
@@ -99,6 +100,7 @@ def run(
         status, reason, finished = "failed", "", False
         interrupted: BaseException | None = None
         passed = None
+        last_compacted = 0
         try:
             sandbox.start()
             while not finished:
@@ -121,8 +123,16 @@ def run(
                     status, reason = "budget_exceeded", f"max_wall_s {budget['max_wall_s']} reached"
                     break
 
+                view = build_view(cap.transcript(), model.max_input_tokens)
+                if view.compacted != last_compacted:
+                    summary_path = cap.root / "state" / "summary.md"
+                    if view.summary is not None:
+                        summary_path.write_text(view.summary + "\n", encoding="utf-8")
+                    log("compact", {"compacted_messages": view.compacted,
+                                    "max_input_tokens": model.max_input_tokens})
+                    last_compacted = view.compacted
                 try:
-                    turn = model.complete(cap.transcript(), TOOLS)
+                    turn = model.complete(view.messages, TOOLS)
                 except ModelError as e:
                     log("error", {"where": "model", "message": redact(str(e))[:2000]})
                     status, reason = "failed", f"model error: {redact(str(e))}"

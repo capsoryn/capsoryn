@@ -10,6 +10,7 @@ Write order for a checkpoint, chosen so a crash at any point leaves a recoverabl
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -75,6 +76,7 @@ def create(cap: Capsule, model: str, usage: dict | None = None) -> dict:
         "event_root": merkle_root([e["hash"] for e in events if first <= e["seq"] <= last]),
         "usage": usage or {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0},
     }
+    _snapshot_state(cap, cp_id)
     cap._write_json(f"checkpoints/{cp_id}.json", record)
     cap.events.append("checkpoint", {
         "id": cp_id, "workspace_commit": commit, "state_sha256": record["state_sha256"],
@@ -84,10 +86,40 @@ def create(cap: Capsule, model: str, usage: dict | None = None) -> dict:
     return record
 
 
+def _snap_dir(cap: Capsule, cp_id: str) -> Path:
+    return cap.root / "checkpoints" / f"{cp_id}.state"
+
+
+def _snapshot_state(cap: Capsule, cp_id: str) -> None:
+    """Copy state files other than the (append-only) transcript, e.g. summary.md."""
+    state, snap = cap.root / "state", _snap_dir(cap, cp_id)
+    if snap.exists():
+        shutil.rmtree(snap)
+    for p in state.rglob("*"):
+        if p.is_file() and p.name != "transcript.jsonl":
+            dst = snap / p.relative_to(state)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dst)
+
+
+def _restore_state(cap: Capsule, cp_id: str) -> None:
+    state, snap = cap.root / "state", _snap_dir(cap, cp_id)
+    for p in list(state.rglob("*")):
+        if p.is_file() and p.name != "transcript.jsonl":
+            p.unlink()
+    if snap.exists():
+        for p in snap.rglob("*"):
+            if p.is_file():
+                dst = state / p.relative_to(snap)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, dst)
+
+
 def _reset_to(cap: Capsule, record: dict) -> int:
-    """Make workspace and transcript match `record`. Returns transcript lines dropped."""
+    """Make workspace and state match `record`. Returns transcript lines dropped."""
     git(cap.workspace, "reset", "-q", "--hard", record["workspace_commit"])
     git(cap.workspace, "clean", "-q", "-fdx")
+    _restore_state(cap, record["id"])
     lines = cap.transcript_path.read_text(encoding="utf-8").splitlines(keepends=True)
     keep = record["transcript_len"]
     if len(lines) != keep:
@@ -129,6 +161,9 @@ def recover_if_needed(cap: Capsule) -> Recovery:
         if p.stem not in ids:
             p.unlink()
             orphans += 1
+    for p in (cap.root / "checkpoints").glob("cp-*.state"):
+        if p.name.removesuffix(".state") not in ids:
+            shutil.rmtree(p)
     if not ids:
         return Recovery(False, orphans_removed=orphans)
 
@@ -145,7 +180,8 @@ def recover_if_needed(cap: Capsule) -> Recovery:
     moved = git(cap.workspace, "rev-parse", "HEAD") != record["workspace_commit"]
     t_len = len(cap.transcript())
     m = cap.manifest
-    if not (dirty or moved or t_len != record["transcript_len"] or m["head"] != head):
+    state_moved = state_sha256(cap) != record["state_sha256"]
+    if not (dirty or moved or state_moved or t_len != record["transcript_len"] or m["head"] != head):
         return Recovery(False, head, orphans_removed=orphans)
 
     dropped = _reset_to(cap, record)

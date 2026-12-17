@@ -12,11 +12,13 @@ requires-python = ">=3.11"
 dependencies = [
   "typer>=0.12",
   "jsonschema>=4.22",
+  "zstandard>=0.22",
   "litellm>=1.50",          # MIT core only; never import litellm_enterprise
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
+e2b = ["e2b>=2.0"]
 
 [project.scripts]
 capsoryn = "capsoryn.cli:app"

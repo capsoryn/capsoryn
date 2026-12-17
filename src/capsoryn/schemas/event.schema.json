@@ -35,8 +35,10 @@
             "checkpoint",
             "restore",
             "recover",
+            "compact",
             "model_switch",
             "fork",
+            "promote",
             "migrate",
             "human_input",
             "error"

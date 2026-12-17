@@ -10,7 +10,7 @@ from typing import Annotated
 
 import typer
 
-from . import SPEC_VERSION, __version__, checkpoint
+from . import SPEC_VERSION, __version__, checkpoint, ops, portable
 from .agent import PAUSE_FILE
 from .agent import run as run_agent
 from .capsule import DEFAULT_IMAGE, Capsule, CapsuleError, capsules_dir, home
@@ -25,6 +25,7 @@ ENV_KEYS = {
     "openai": "OPENAI_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
+    "e2b sandbox": "E2B_API_KEY",
 }
 
 
@@ -115,7 +116,7 @@ def new(
 @app.command("resume", help="Continue a paused, failed or crashed capsule (same as run).")
 def run_cmd(
     name: str,
-    sandbox: Annotated[str, typer.Option(help="docker | unsafe-local")] = "docker",
+    sandbox: Annotated[str, typer.Option(help="docker | e2b | unsafe-local")] = "docker",
     max_steps: Annotated[int | None, typer.Option(help="Override the step budget.")] = None,
     quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
 ) -> None:
@@ -249,3 +250,125 @@ def pause(name: str) -> None:
         pass  # lock held -> a run is active
     (cap.root / PAUSE_FILE).touch()
     typer.echo(f"pause requested; {name} will stop after the current step")
+
+
+@app.command()
+def switch(
+    name: str,
+    model: Annotated[str, typer.Option(help="New model id (or fake:path/to/script.json).")],
+) -> None:
+    """Hand the task to a different model. The next run continues with it."""
+    cap = open_capsule(name)
+    old = cap.manifest["model"]
+    try:
+        new = ops.switch(cap, model)
+    except CapsuleError as e:
+        fail(str(e))
+    typer.secho(f"{name}: {old} -> {new}. Continue with: capsoryn resume {name}", fg="green")
+
+
+@app.command()
+def fork(
+    name: str,
+    checkpoint_id: Annotated[str, typer.Option("--from", help="Checkpoint to fork from.")],
+    models: Annotated[str, typer.Option(help="Comma-separated model ids, one branch each.")],
+    run: Annotated[bool, typer.Option("--run", help="Run all branches in parallel now.")] = False,
+    sandbox: Annotated[str, typer.Option(help="docker | e2b | unsafe-local (with --run)")] = "docker",
+) -> None:
+    """Branch a capsule at a checkpoint into one capsule per model."""
+    import subprocess
+    import sys
+
+    cap = open_capsule(name)
+    try:
+        kids = ops.fork(cap, checkpoint_id, [m.strip() for m in models.split(",") if m.strip()])
+    except CapsuleError as e:
+        fail(str(e))
+    for k in kids:
+        typer.echo(f"branch {k.manifest['name']}  model {k.manifest['model']}")
+    if not run:
+        typer.echo(f"run them with: capsoryn run <branch>   then: capsoryn compare {name}")
+        return
+    procs = [
+        subprocess.Popen([sys.executable, "-m", "capsoryn", "run", k.manifest["name"],
+                          "--sandbox", sandbox, "-q"],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for k in kids
+    ]  # fmt: skip
+    for k, p in zip(kids, procs, strict=True):
+        out, _ = p.communicate()
+        typer.echo(f"[{k.manifest['name']}] {out.strip().splitlines()[-1] if out.strip() else ''}")
+    compare(name)
+
+
+@app.command()
+def compare(name: str, as_json: Annotated[bool, typer.Option("--json")] = False) -> None:
+    """Compare a capsule's branches: acceptance, cost, steps, time, diff size."""
+    cap = open_capsule(name)
+    rows = ops.rank([ops.stats(b) for b in ops.branches(cap)])
+    if as_json:
+        typer.echo(ops.describe(rows))
+        return
+    if not rows:
+        typer.echo(f"{name} has no branches")
+        return
+    typer.echo(f"{'branch':<24} {'model':<28} {'status':<10} {'accept':<6} {'steps':>5} "
+               f"{'tokens':>7} {'cost':>8} {'time':>7}  diff")
+    for i, r in enumerate(rows):
+        acc = {True: "PASS", False: "FAIL", None: "-"}[r.passed]
+        typer.echo(f"{r.name:<24} {r.model[:28]:<28} {r.status:<10} {acc:<6} {r.steps:>5} "
+                   f"{r.tokens:>7} {r.cost_usd:>8.4f} {r.wall_s:>6.1f}s  "
+                   f"{r.files_changed} files +{r.insertions} -{r.deletions}"
+                   + ("   <- best" if i == 0 and r.passed else ""))
+
+
+@app.command()
+def promote(name: str, branch: str) -> None:
+    """Make a branch's result the capsule's own (workspace, transcript, model)."""
+    cap = open_capsule(name)
+    try:
+        rec = ops.promote(cap, branch)
+    except CapsuleError as e:
+        fail(str(e))
+    typer.secho(f"{name} now at {rec['id']} from branch {branch}", fg="green")
+
+
+@app.command("export")
+def export_cmd(
+    name: str,
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="Output .capsule file.")] = None,
+) -> None:
+    """Pack a capsule into one portable .capsule file (refuses if secrets are found)."""
+    cap = open_capsule(name)
+    out = output or Path(f"{name}.capsule")
+    try:
+        meta = portable.export(cap, out)
+    except CapsuleError as e:
+        fail(str(e))
+    typer.secho(f"exported {name}: {len(meta['files'])} files -> {out} "
+                f"({out.stat().st_size // 1024} KiB)", fg="green")
+
+
+@app.command("import")
+def import_cmd(
+    path: Path,
+    as_name: Annotated[str | None, typer.Option("--as", help="Import under a new name.")] = None,
+) -> None:
+    """Unpack a .capsule file, verifying every file's hash and the event chain."""
+    try:
+        cap = portable.import_(path, as_name)
+    except CapsuleError as e:
+        fail(str(e))
+    m = cap.manifest
+    typer.secho(f"imported {m['name']} ({m['status']}, head {m['head']}). "
+                f"Continue with: capsoryn resume {m['name']}", fg="green")
+
+
+@app.command()
+def inspect(path: Path) -> None:
+    """Show what is inside a .capsule file without importing it."""
+    try:
+        info = portable.inspect(path)
+    except CapsuleError as e:
+        fail(str(e))
+    typer.echo(json.dumps(info, indent=2))

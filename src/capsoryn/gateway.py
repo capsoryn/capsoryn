@@ -37,8 +37,12 @@ class ModelError(Exception):
     pass
 
 
+DEFAULT_CONTEXT = 128_000
+
+
 class Model(Protocol):
     name: str
+    max_input_tokens: int
 
     def complete(self, transcript: list[dict], tools: list[dict]) -> ModelTurn: ...
 
@@ -59,8 +63,12 @@ class FakeModel:
     Past the end of the script, the model calls `finish`.
     """
 
-    def __init__(self, name: str, script: list[dict] | None = None):
+    def __init__(self, name: str, script: list[dict] | dict | None = None):
         self.name = name
+        self.max_input_tokens = 1_000_000
+        if isinstance(script, dict):  # {"context_tokens": N, "steps": [...]}
+            self.max_input_tokens = int(script.get("context_tokens", self.max_input_tokens))
+            script = script.get("steps", [])
         self.script = script or []
 
     @classmethod
@@ -77,7 +85,10 @@ class FakeModel:
             raise ModelError(f"cannot load fake model script {p}: {e}") from e
 
     def complete(self, transcript: list[dict], tools: list[dict]) -> ModelTurn:
-        step = sum(1 for m in transcript if m["role"] == "assistant")
+        # Count turns hidden by context compaction too, so the script position is stable.
+        step = sum(1 for m in transcript if m["role"] == "assistant") + sum(
+            m.get("ext", {}).get("capsoryn_compacted_assistant_turns", 0) for m in transcript
+        )
         if step < len(self.script):
             s = self.script[step]
         else:
@@ -141,6 +152,14 @@ def to_openai_tools(tools: list[dict]) -> list[dict]:
 class LiteLLMModel:
     def __init__(self, name: str):
         self.name = name
+        self.max_input_tokens = DEFAULT_CONTEXT
+        try:
+            import litellm
+
+            info = litellm.get_model_info(name)
+            self.max_input_tokens = int(info.get("max_input_tokens") or DEFAULT_CONTEXT)
+        except Exception:
+            pass  # unknown to LiteLLM's table: keep the conservative default
 
     def complete(self, transcript: list[dict], tools: list[dict]) -> ModelTurn:
         import litellm  # heavy import; only when a real model is used
