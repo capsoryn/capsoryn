@@ -131,7 +131,8 @@ def test_fork_compare_promote(tmp_path):
     assert "a + b" in (kids[0].workspace / "calc.py").read_text()
     rows = ops.rank([ops.stats(b) for b in ops.branches(cap)])
     assert [r.passed for r in rows] == [True, True, False]
-    assert rows[-1].name == "par.b2" and rows[0].files_changed == 2
+    assert rows[-1].name == "par.b2" and rows[0].files_changed == 2  # calc.py + test_calc.py
+    assert not git(kids[0].workspace, "ls-files", "*.pyc")  # cache files never committed
     ops.promote(cap, "par.b1")
     tree = "HEAD^{tree}"
     assert git(cap.workspace, "rev-parse", tree) == git(kids[0].workspace, "rev-parse", tree)

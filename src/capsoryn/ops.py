@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import checkpoint
 from .canonical import sha256_hex
-from .capsule import Capsule, CapsuleError, credentials_for, git
+from .capsule import Capsule, CapsuleError, credentials_for, git, init_excludes
 
 
 def adopt_model(cap: Capsule, model: str, search: list[Path] | None = None) -> str:
@@ -76,6 +76,7 @@ def fork(parent: Capsule, cp_id: str, models: list[str]) -> list[Capsule]:
             git(parent.root, "clone", "-q", "--no-local", str(parent.workspace), str(child.workspace))
             git(child.workspace, "reset", "-q", "--hard", record["workspace_commit"])
             git(child.workspace, "remote", "remove", "origin")
+            init_excludes(child.workspace)
             # State: transcript up to the checkpoint, plus its state snapshot.
             child.transcript_path.write_text("".join(lines[: record["transcript_len"]]),
                                              encoding="utf-8")

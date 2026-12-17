@@ -31,8 +31,21 @@ GIT_ENV = {
 }
 
 
+# Build/cache output that should never be checkpointed (it is regenerated on demand).
+WORKSPACE_EXCLUDES = ["__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/"]
+
+
 class CapsuleError(Exception):
     pass
+
+
+def init_excludes(workspace: Path) -> None:
+    p = workspace / ".git" / "info" / "exclude"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    existing = p.read_text().splitlines() if p.exists() else []
+    missing = [x for x in WORKSPACE_EXCLUDES if x not in existing]
+    if missing:
+        p.write_text("\n".join([*existing, "# capsoryn", *missing]) + "\n")
 
 
 def home() -> Path:
@@ -94,6 +107,7 @@ class Capsule:
         else:
             ws.mkdir()
         git(ws, "init", "-q", "-b", "main")
+        init_excludes(ws)
         git(ws, "add", "-A")
         git(ws, "commit", "-q", "--allow-empty", "-m", "capsule: initial workspace")
 
