@@ -141,6 +141,14 @@ def restore(cap: Capsule, cp_id: str) -> dict:
     return record
 
 
+def clear_git_locks(workspace: Path) -> int:
+    git_dir = workspace / ".git"
+    locks = [p for p in git_dir.rglob("*.lock") if p.is_file() and "objects" not in p.parts]
+    for p in locks:
+        p.unlink()
+    return len(locks)
+
+
 @dataclass
 class Recovery:
     needed: bool
@@ -155,6 +163,9 @@ def recover_if_needed(cap: Capsule) -> Recovery:
 
     Call with the capsule lock held. Safe to call on a healthy capsule (no-op).
     """
+    # A run killed while git was writing leaves lock files that block every later git
+    # command. We hold the capsule lock, so no other capsoryn process is using this repo.
+    stale_locks = clear_git_locks(cap.workspace)
     ids = committed_ids(cap)
     orphans = 0
     for p in (cap.root / "checkpoints").glob("cp-*.json"):
@@ -181,7 +192,8 @@ def recover_if_needed(cap: Capsule) -> Recovery:
     t_len = len(cap.transcript())
     m = cap.manifest
     state_moved = state_sha256(cap) != record["state_sha256"]
-    if not (dirty or moved or state_moved or t_len != record["transcript_len"] or m["head"] != head):
+    if not (stale_locks or dirty or moved or state_moved
+            or t_len != record["transcript_len"] or m["head"] != head):
         return Recovery(False, head, orphans_removed=orphans)
 
     dropped = _reset_to(cap, record)

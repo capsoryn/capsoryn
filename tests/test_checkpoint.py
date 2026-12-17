@@ -171,3 +171,15 @@ def test_kill9_docker_cleans_orphan_container():
     assert r.returncode == 0, r.stdout + r.stderr
     assert containers() == []
     assert cap.manifest["status"] == "completed"
+
+
+def test_recover_clears_stale_git_locks():
+    cap = make("locks")
+    run(cap, sandbox_kind="unsafe-local", max_steps=2)
+    g = cap.workspace / ".git"
+    for rel in ("index.lock", "HEAD.lock", "refs/heads/main.lock"):
+        (g / rel).write_text("")
+    cap.update_manifest(status="running")
+    r = run(cap, sandbox_kind="unsafe-local")
+    assert r.status == "completed", r.reason
+    assert not list(g.rglob("*.lock"))
