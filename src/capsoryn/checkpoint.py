@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .canonical import canonical_json, now, sha256_hex
-from .capsule import Capsule, CapsuleError, git
+from .capsule import Capsule, CapsuleError, git, git_dir
 from .events import merkle_root
 
 
@@ -142,8 +142,8 @@ def restore(cap: Capsule, cp_id: str) -> dict:
 
 
 def clear_git_locks(workspace: Path) -> int:
-    git_dir = workspace / ".git"
-    locks = [p for p in git_dir.rglob("*.lock") if p.is_file() and "objects" not in p.parts]
+    gd = git_dir(workspace) if git_dir(workspace).is_dir() else workspace / ".git"
+    locks = [p for p in gd.rglob("*.lock") if p.is_file() and "objects" not in p.parts]
     for p in locks:
         p.unlink()
     return len(locks)

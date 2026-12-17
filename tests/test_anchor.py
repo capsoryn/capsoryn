@@ -120,3 +120,39 @@ def test_keystore_account(tmp_path, monkeypatch):
     monkeypatch.setenv("CAPSORYN_KEYSTORE_PASSWORD", "nope")
     with pytest.raises(CapsuleError, match="wrong keystore password"):
         anc.load_account(str(ks))
+
+
+def test_consistent_forgery_passes_locally_but_not_onchain(local_net):
+    """Rewrite history and every hash and root that depends on it: only the receipt catches it."""
+    import hashlib
+
+    from capsoryn.canonical import canonical_json
+    from capsoryn.events import merkle_root
+
+    cap = done_capsule("forged")
+    anc.anchor(cap, None, "local", local_net["acct"])
+    evs = cap.events.read()
+    next(e for e in evs if e["type"] == "model_call")["data"]["output_tokens"] += 1  # the lie
+    prev, hashes = "0" * 64, {}
+    for e in evs:
+        if e["type"] == "checkpoint":
+            f = cap.root / "checkpoints" / f"{e['data']['id']}.json"
+            rec = json.loads(f.read_text())
+            rng = rec["events"]
+            rec["event_root"] = merkle_root([hashes[s] for s in range(rng["from"], rng["to"] + 1)])
+            f.write_text(json.dumps(rec))
+            e["data"]["event_root"] = rec["event_root"]
+        e["prev_hash"] = prev
+        body = canonical_json({k: e[k] for k in ("seq", "ts", "type", "data", "prev_hash")})
+        e["hash"] = hashlib.sha256(body if isinstance(body, bytes) else body.encode()).hexdigest()
+        hashes[e["seq"]] = prev = e["hash"]
+    (cap.root / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evs))
+    receipts = anc.anchors(cap)
+    for r in receipts:
+        rec = json.loads((cap.root / "checkpoints" / f"{r['checkpoint']}.json").read_text())
+        r["event_root"] = rec["event_root"]
+    (cap.root / "receipts" / "anchors.json").write_text(json.dumps(receipts))
+
+    assert anc.verify_local(cap) == []  # nothing local can tell
+    checks = anc.verify_onchain(cap)
+    assert checks and not any(c.ok for c in checks)

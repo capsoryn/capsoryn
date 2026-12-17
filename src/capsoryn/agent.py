@@ -9,11 +9,11 @@ from dataclasses import dataclass
 
 from . import checkpoint
 from .canonical import sha256_hex
-from .capsule import Capsule, CapsuleError
+from .capsule import Capsule, CapsuleError, _migrate_legacy, git_dir, secure_git_dir
 from .context import build_view
 from .gateway import ModelError, get_model
 from .redact import redact
-from .sandbox import cleanup_orphans, make_sandbox
+from .sandbox import SandboxLost, cleanup_orphans, make_sandbox
 from .tools import TOOLS, execute
 
 DEFAULT_MAX_STEPS = 30
@@ -45,6 +45,11 @@ def task_prompt(task: dict) -> str:
     return "\n\n".join(parts)
 
 
+# How a run's end status maps to the capsule's status.
+MANIFEST_STATUS = {"completed": "completed", "budget_exceeded": "paused", "sandbox_lost": "paused",
+                   "interrupted": "paused", "paused": "paused"}
+
+
 def run(
     cap: Capsule,
     sandbox_kind: str = "docker",
@@ -62,6 +67,9 @@ def run(
         return ev
 
     with cap.lock():
+        # The repository never enters the sandbox; re-assert its safe config on every run anyway.
+        _migrate_legacy(cap.workspace)
+        secure_git_dir(git_dir(cap.workspace))
         m = cap.manifest
         if sandbox_kind == "docker":
             cleanup_orphans(m["capsule_id"])
@@ -69,6 +77,13 @@ def run(
         if rec.needed:
             emit(cap.events.read()[-1])
         m = cap.manifest
+        # A run killed after logging run_ended but before updating the manifest: the log
+        # says how it ended, so don't run the finished task again.
+        runs = [e for e in cap.events.read() if e["type"] in ("run_started", "run_ended")]
+        last = runs[-1] if runs else None
+        if m["status"] == "running" and last is not None and last["type"] == "run_ended":
+            cap.update_manifest(status=MANIFEST_STATUS.get(last["data"]["status"], "failed"))
+            m = cap.manifest
         if m["status"] in ("completed",):
             raise CapsuleError(f"capsule {m['name']!r} is already {m['status']}")
         task = cap.task
@@ -208,6 +223,11 @@ def run(
                     status = "completed"
         except KeyboardInterrupt as e:
             status, reason, interrupted = "interrupted", "stopped by user", e
+        except SandboxLost as e:
+            # Nothing from the step in progress is checkpointed; the next run's recovery
+            # rolls it back and the step runs again in a fresh sandbox.
+            log("error", {"where": "sandbox", "message": redact(str(e))[:2000]})
+            status, reason = "sandbox_lost", f"{e}. Resume to redo the last step in a new sandbox."
         except Exception as e:
             msg = redact(f"{type(e).__name__}: {e}")
             log("error", {"where": "runtime", "message": msg[:2000]})
@@ -215,8 +235,7 @@ def run(
         finally:
             sandbox.stop()
 
-        manifest_status = {"completed": "completed", "budget_exceeded": "paused",
-                           "interrupted": "paused", "paused": "paused"}.get(status, "failed")
+        manifest_status = MANIFEST_STATUS.get(status, "failed")
         log("run_ended", {"status": status, "reason": reason[:500], "steps": steps})
         cap.update_manifest(status=manifest_status)
         if interrupted is not None and not isinstance(interrupted, KeyboardInterrupt):

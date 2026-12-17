@@ -1,0 +1,36 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+The first public release. Capsule spec 0.1.
+
+### Security
+- The workspace's git repository lives in `workspace.git/`, outside the folder the sandbox can see, and every git command the runtime runs disables hooks, `fsmonitor`, signing, user/system config and network protocols. Earlier builds kept it at `workspace/.git`, where code in the sandbox could plant a hook that ran on the host at the next checkpoint. Old capsules are moved and cleaned automatically; imports always reset the repository's config.
+- `read_file` and `write_file` open paths component by component without following symlinks, so a symlink swapped in from the sandbox can't send them outside the workspace.
+
+### Run
+- `capsoryn new / run / resume / pause` with a scripted `fake` model for free, repeatable runs, or any LiteLLM model.
+- One checkpoint per step: a git commit of the workspace, the transcript length, a snapshot of agent state and a log root.
+- Crash recovery: a run killed at any point resumes from the last checkpoint. Stale git lock files and orphaned containers are cleaned up.
+- If the sandbox itself dies mid-run, the run stops as `paused`, and `resume` redoes the unfinished step in a new sandbox.
+- A run killed after it logged its end no longer runs again on resume (the log decides the status).
+- Budgets per capsule (steps, tokens, USD, wall time) and per run (`CAPSORYN_RUN_MAX_USD`).
+- Context compaction when the transcript outgrows the model's window.
+
+### Move between models and machines
+- `switch` hands the task to another model. It refuses models whose provider key isn't set and leaves the capsule unchanged.
+- `fork --from CP --models a,b,c [--run]`, then `compare` and `promote`.
+- `export / import / inspect`: one `.capsule` file with per-file hashes. Export refuses anything that looks like a credential, including in git history. Import checks hashes, the spec version and the log.
+
+### Sandboxes
+- Docker (default): no network, 1 CPU, 1 GB, 256 processes, all capabilities dropped, `no-new-privileges`.
+- E2B cloud sandbox (optional extra), with internet access off.
+
+### Verify
+- Hash-chained event log with a Merkle root per checkpoint (`capsoryn verify`).
+- On-chain receipts: `capsoryn anchor` publishes a checkpoint's root to `ReceiptRegistry` on Robinhood Chain. `verify --onchain` reads it back and catches even a history rewritten with every hash recomputed.
+- Testnet registry: `0x07b3205dC7f1aC7C7fa8492445d9544B6553c2Cb` (chain 46630).
+
+### Dashboard and API
+- `capsoryn serve`: REST and live event stream for `capsoryn-web`.
+- Hosted mode: wallet sign-in (SIWE), one folder per wallet, Docker only, a model allowlist and a daily cap. Credits are off-chain and non-transferable, and charges round up.

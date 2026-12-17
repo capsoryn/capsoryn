@@ -10,7 +10,16 @@ from pathlib import Path
 
 from . import checkpoint
 from .canonical import sha256_hex
-from .capsule import Capsule, CapsuleError, credentials_for, git, init_excludes
+from .capsule import (
+    Capsule,
+    CapsuleError,
+    credentials_for,
+    git,
+    git_dir,
+    init_excludes,
+    missing_keys,
+    secure_git_dir,
+)
 
 
 def adopt_model(cap: Capsule, model: str, search: list[Path] | None = None) -> str:
@@ -36,6 +45,10 @@ def adopt_model(cap: Capsule, model: str, search: list[Path] | None = None) -> s
 
 
 def switch(cap: Capsule, model: str) -> str:
+    missing = missing_keys(model)
+    if missing:
+        raise CapsuleError(f"{model} needs {', '.join(missing)}. Set it and switch again; "
+                           "the capsule is unchanged.")
     with cap.lock():
         m = cap.manifest
         new = adopt_model(cap, model)
@@ -71,12 +84,14 @@ def fork(parent: Capsule, cp_id: str, models: list[str]) -> list[Capsule]:
             name = _branch_name(parent, i)
             child = Capsule.create(name, parent.task, model, image=pm["sandbox"]["image"],
                                    parent_dir=parent.root.parent)
-            # Workspace: a clone positioned at the fork point (shares history with parent).
-            shutil.rmtree(child.workspace)
-            git(parent.root, "clone", "-q", "--no-local", str(parent.workspace), str(child.workspace))
-            git(child.workspace, "reset", "-q", "--hard", record["workspace_commit"])
-            git(child.workspace, "remote", "remove", "origin")
+            # Workspace: a copy of the parent's repository positioned at the fork point
+            # (shares history with the parent, including commits a restore moved away from).
+            shutil.rmtree(git_dir(child.workspace))
+            shutil.copytree(git_dir(parent.workspace), git_dir(child.workspace), symlinks=True)
+            secure_git_dir(git_dir(child.workspace))
             init_excludes(child.workspace)
+            git(child.workspace, "reset", "-q", "--hard", record["workspace_commit"])
+            git(child.workspace, "clean", "-q", "-fdx")
             # State: transcript up to the checkpoint, plus its state snapshot.
             child.transcript_path.write_text("".join(lines[: record["transcript_len"]]),
                                              encoding="utf-8")
@@ -173,7 +188,7 @@ def promote(parent: Capsule, branch_name: str) -> dict:
         raise CapsuleError(f"{branch_name} is not a branch of {parent.manifest['name']}")
     with parent.lock(), child.lock():
         # Workspace: take the branch's commits (they descend from the fork point).
-        git(parent.workspace, "fetch", "-q", str(child.workspace), "HEAD")
+        git(parent.workspace, "fetch", "-q", str(git_dir(child.workspace)), "HEAD")
         git(parent.workspace, "reset", "-q", "--hard", "FETCH_HEAD")
         git(parent.workspace, "clean", "-q", "-fdx")
         # State: the branch transcript starts with the parent's, so it replaces it.

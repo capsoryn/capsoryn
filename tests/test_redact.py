@@ -2,7 +2,7 @@ from capsoryn.redact import redact
 
 
 def test_env_values_and_patterns(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "abcdefghijklmnop1234")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "abcdefghijklmnop1234")  # gitleaks:allow (fake value)
     out = redact("bad key abcdefghijklmnop1234 and sk-proj-AAAAAAAAAAAAAAAAAAAA and "
                  "Bearer eyJhbGciOiJIUzI1NiJ9.xxxx and 0x" + "a" * 64)
     assert "abcdefghijklmnop1234" not in out and "[redacted:ANTHROPIC_API_KEY]" in out

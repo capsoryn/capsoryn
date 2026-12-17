@@ -23,6 +23,14 @@ class SandboxError(Exception):
     pass
 
 
+class SandboxLost(SandboxError):
+    """The sandbox itself went away mid-run (container killed, daemon restarted).
+
+    Not a tool result: the step in progress is unreliable, so the run stops and the next
+    run rolls back to the last checkpoint and redoes it.
+    """
+
+
 @dataclass
 class ExecResult:
     exit_code: int
@@ -106,9 +114,16 @@ class DockerSandbox:
         except subprocess.TimeoutExpired:
             return ExecResult(124, f"[timed out after {t}s]", timed_out=True)
         out = _clip((r.stdout or "") + (r.stderr or ""))
+        if r.returncode != 0 and not self.alive():
+            raise SandboxLost(f"sandbox container {self.name} stopped unexpectedly (exit {r.returncode})")
         if r.returncode == 137:
             return ExecResult(124, out + f"\n[killed: timeout {t}s or out of memory]", True)
         return ExecResult(r.returncode, out)
+
+    def alive(self) -> bool:
+        r = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", self.name],
+                           capture_output=True, text=True)
+        return r.returncode == 0 and r.stdout.strip() == "true"
 
     def stop(self) -> None:
         if self.started:

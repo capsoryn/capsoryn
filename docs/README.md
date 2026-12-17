@@ -1,0 +1,13 @@
+# Capsoryn docs
+
+| Page | Read it to |
+|---|---|
+| [Quickstart](quickstart.md) | Run your first agent in under 5 minutes, with no API key |
+| [Architecture](architecture.md) | See what a capsule is and what happens during a run |
+| [Honest limits](limits.md) | Know what Capsoryn does **not** do |
+| [Security model](security.md) | Know what the sandbox, the secret scan and hosted mode protect against, and what they don't |
+| [On-chain receipts](chain.md) | Publish and check a checkpoint on Robinhood Chain |
+| [Bench](bench.md) | Reproduce the recovery and model-switch numbers |
+| [Smoke report](smoke.md) | See the last full checklist pass, with raw crash trials |
+| [Demo script](demo.md) | Run the seven-step demo in one take |
+| [Capsule spec](https://github.com/capsoryn/capsule-spec) | Read or implement the file format |

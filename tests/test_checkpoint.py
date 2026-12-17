@@ -173,13 +173,50 @@ def test_kill9_docker_cleans_orphan_container():
     assert cap.manifest["status"] == "completed"
 
 
+
+@pytest.mark.docker
+def test_sandbox_killed_mid_run_pauses_then_resume_redoes_the_step():
+    cap = make("sandboxdies")
+    cid = cap.manifest["capsule_id"]
+    p = subprocess.Popen(cli("run", "sandboxdies", "-q"), start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+    def containers():
+        return subprocess.run(["docker", "ps", "-q", "--filter", f"label=sh.capsoryn.capsule={cid}"],
+                              capture_output=True, text=True).stdout.split()
+
+    # kill the container while the agent is inside a run_command (the sleep)
+    assert wait_for(lambda: any(e["type"] == "tool_call" and e["data"]["name"] == "run_command"
+                                for e in cap.events.read()), timeout=60)
+    subprocess.run(["docker", "kill", *containers()], capture_output=True)
+    p.wait(timeout=60)
+    err = p.stderr.read()
+    assert "Traceback" not in err
+    assert cap.manifest["status"] == "paused"
+    assert any(e["type"] == "error" and e["data"]["where"] == "sandbox" for e in cap.events.read())
+    r = subprocess.run(cli("resume", "sandboxdies", "-q"), capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert cap.manifest["status"] == "completed"
+    assert any(e["type"] == "recover" for e in cap.events.read())
+
 def test_recover_clears_stale_git_locks():
     cap = make("locks")
     run(cap, sandbox_kind="unsafe-local", max_steps=2)
-    g = cap.workspace / ".git"
+    g = cap.root / "workspace.git"
     for rel in ("index.lock", "HEAD.lock", "refs/heads/main.lock"):
         (g / rel).write_text("")
     cap.update_manifest(status="running")
     r = run(cap, sandbox_kind="unsafe-local")
     assert r.status == "completed", r.reason
     assert not list(g.rglob("*.lock"))
+
+
+def test_crash_after_run_ended_does_not_run_the_task_again():
+    cap = make("endcrash")
+    assert run(cap, sandbox_kind="unsafe-local").status == "completed"
+    calls = sum(1 for e in cap.events.read() if e["type"] == "model_call")
+    cap.update_manifest(status="running")  # killed after run_ended, before the manifest update
+    with pytest.raises(Exception, match="already completed"):
+        run(cap, sandbox_kind="unsafe-local")
+    assert cap.manifest["status"] == "completed"
+    assert sum(1 for e in cap.events.read() if e["type"] == "model_call") == calls  # nothing paid twice

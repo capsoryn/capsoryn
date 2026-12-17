@@ -12,8 +12,9 @@ EX = Path(__file__).parent.parent / "examples" / "add-feature"
 def test_create_layout_and_validates():
     cap = Capsule.create("demo", {"goal": "x"}, "fake")
     for rel in ("manifest.json", "task.json", "events.jsonl", "state/transcript.jsonl",
-                "checkpoints", "workspace/.git"):
+                "checkpoints", "workspace", "workspace.git"):
         assert (cap.root / rel).exists(), rel
+    assert not (cap.root / "workspace" / ".git").exists()  # the sandbox must never see the repo
     assert cap.validate() == []
     m = cap.manifest
     assert m["status"] == "created" and len(m["capsule_id"]) == 32

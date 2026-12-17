@@ -4,17 +4,16 @@
 
 An open-source runtime for portable AI agents. Each agent lives in an **Agent Capsule**, a plain directory holding its task, a provider-neutral transcript, a git workspace and a hash-chained event log. Because everything is in the capsule, any machine and any model can pick the work up. The format is defined in [`capsule-spec`](https://github.com/capsoryn/capsule-spec).
 
-**Status: pre-alpha (week 3).** Working now:
-- Run an agent in a Docker or E2B sandbox.
-- A checkpoint after every step.
-- Pause, resume, and restore to any checkpoint.
-- Automatic recovery after a crash (even `kill -9`).
-- **Switch models mid-task**, compacting the context automatically for smaller models.
+**Status: release candidate for 0.1.0.** Working now:
+- Run an agent in a Docker or E2B sandbox, with a checkpoint after every step.
+- Pause, resume, restore to any checkpoint, and recover automatically after a crash (even `kill -9`).
+- **Switch models mid-task**, compacting the context for smaller models.
 - **Fork** one state onto several models, **compare** the results, and **promote** the winner.
 - **Export** a capsule to a single file and **import** it on another machine.
-- Validate the capsule and verify its event log.
+- **Verify** the hash-chained log, and publish **receipts on Robinhood Chain**.
+- A web dashboard and API, with an optional hosted mode (wallet sign-in, metered credits).
 
-Coming next: the web dashboard and on-chain anchors.
+Docs: [quickstart](docs/quickstart.md), [architecture](docs/architecture.md), [honest limits](docs/limits.md), [security model](docs/security.md), [receipts](docs/chain.md), [bench](docs/bench.md), [smoke report](docs/smoke.md), [demo](docs/demo.md).
 
 ## Quickstart
 

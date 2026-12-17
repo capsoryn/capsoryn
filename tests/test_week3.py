@@ -185,7 +185,7 @@ def test_export_import_resume_elsewhere(tmp_path, monkeypatch):
     run(cap, sandbox_kind="unsafe-local", max_steps=2)
     out = tmp_path / "mover.capsule"
     meta = portable.export(cap, out)
-    assert "workspace/.git/HEAD" in meta["files"]
+    assert "workspace.git/HEAD" in meta["files"]
     info = portable.inspect(out)
     assert info["manifest"]["name"] == "mover" and info["files"] == len(meta["files"])
     other_home(monkeypatch, tmp_path)
@@ -350,3 +350,17 @@ def test_agent_runs_on_e2b_adapter(tmp_path, monkeypatch):
     r = run(cap, sandbox_kind="e2b")
     assert r.status == "completed" and r.acceptance_passed
     assert (cap.workspace / "calc.py").exists() and cap.validate() == []
+
+
+def test_switch_refuses_model_without_key(capsoryn_home, monkeypatch):
+    from capsoryn import ops
+    from capsoryn.capsule import Capsule, CapsuleError
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    cap = Capsule.create("nokey", {"goal": "g"}, "fake")
+    before = (cap.root / "manifest.json").read_text(), (cap.root / "events.jsonl").read_text()
+    with pytest.raises(CapsuleError, match="OPENAI_API_KEY"):
+        ops.switch(cap, "openai/gpt-5")
+    assert ((cap.root / "manifest.json").read_text(), (cap.root / "events.jsonl").read_text()) == before
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-real-key")
+    assert ops.switch(cap, "openai/gpt-5") == "openai/gpt-5"

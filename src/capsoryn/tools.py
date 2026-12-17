@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,43 @@ def safe_path(workspace: Path, rel: str) -> Path:
     return p
 
 
+def _open_beneath(workspace: Path, rel: str, flags: int, make_parents: bool = False) -> int:
+    """Open `rel` inside the workspace without following any symlink on the way.
+
+    Each component is opened relative to the previous one with O_NOFOLLOW, so a symlink
+    that code in the sandbox swaps in at any moment can't send a host-side read or write
+    outside the workspace.
+    """
+    parts = [p for p in rel.replace("\\", "/").split("/") if p not in ("", ".")]
+    if not parts or rel.startswith("/") or ".." in parts:
+        raise ToolError(f"path {rel!r} must be relative and stay inside the workspace")
+    if parts[0] == ".git":
+        raise ToolError("the workspace .git directory is managed by the runtime")
+    nofollow_dir = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    dfd = os.open(workspace.resolve(), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for comp in parts[:-1]:
+            try:
+                nfd = os.open(comp, nofollow_dir, dir_fd=dfd)
+            except FileNotFoundError:
+                if not make_parents:
+                    raise ToolError(f"no such file: {rel}") from None
+                os.mkdir(comp, 0o755, dir_fd=dfd)
+                nfd = os.open(comp, nofollow_dir, dir_fd=dfd)
+            except (NotADirectoryError, OSError) as e:
+                raise ToolError(f"path {rel!r} goes through a symlink or a file") from e
+            os.close(dfd)
+            dfd = nfd
+        try:
+            return os.open(parts[-1], flags | os.O_NOFOLLOW, 0o644, dir_fd=dfd)
+        except FileNotFoundError:
+            raise ToolError(f"no such file: {rel}") from None
+        except OSError as e:
+            raise ToolError(f"cannot open {rel!r}: it is a symlink or not a regular file") from e
+    finally:
+        os.close(dfd)
+
+
 def execute(name: str, args: dict[str, Any], workspace: Path, sandbox: Sandbox) -> ToolResult:
     try:
         if name == "run_command":
@@ -91,18 +129,25 @@ def execute(name: str, args: dict[str, Any], workspace: Path, sandbox: Sandbox) 
             r = sandbox.exec(cmd, float(args.get("timeout_s") or 120))
             return ToolResult(r.exit_code == 0, f"exit code: {r.exit_code}\n{r.output}")
         if name == "read_file":
-            p = safe_path(workspace, str(args.get("path", "")))
-            if not p.is_file():
-                raise ToolError(f"no such file: {args.get('path')}")
-            data = p.read_bytes()[:MAX_READ].decode("utf-8", errors="replace")
+            rel = str(args.get("path", ""))
+            safe_path(workspace, rel)
+            fd = _open_beneath(workspace, rel, os.O_RDONLY)
+            with os.fdopen(fd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise ToolError(f"not a regular file: {rel}")
+                data = f.read(MAX_READ).decode("utf-8", errors="replace")
             return ToolResult(True, data)
         if name == "write_file":
-            p = safe_path(workspace, str(args.get("path", "")))
+            rel = str(args.get("path", ""))
+            safe_path(workspace, rel)
             content = args.get("content")
             if not isinstance(content, str):
                 raise ToolError("content must be a string")
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content, encoding="utf-8")
+            fd = _open_beneath(workspace, rel, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, make_parents=True)
+            with os.fdopen(fd, "wb") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise ToolError(f"not a regular file: {rel}")
+                f.write(content.encode("utf-8"))
             return ToolResult(True, f"wrote {len(content.encode())} bytes to {args['path']}")
         if name == "list_files":
             base = safe_path(workspace, str(args.get("path") or "."))

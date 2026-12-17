@@ -1,0 +1,18 @@
+Capsoryn
+Copyright 2026 the Capsoryn authors. Licensed under the Apache License, Version 2.0.
+
+This product depends on the following third-party software, installed as packages
+(none of it is copied into this repository):
+
+  typer           MIT           https://github.com/fastapi/typer
+  jsonschema      MIT           https://github.com/python-jsonschema/jsonschema
+  zstandard       BSD-3-Clause  https://github.com/indygreg/python-zstandard
+  litellm         MIT           https://github.com/BerriAI/litellm
+                  (only the MIT-licensed `litellm` package; the separately licensed
+                  `enterprise/` code and `litellm-enterprise` package are never used)
+  fastapi         MIT           https://github.com/fastapi/fastapi           [server extra]
+  uvicorn         BSD-3-Clause  https://github.com/encode/uvicorn            [server extra]
+  web3            MIT           https://github.com/ethereum/web3.py          [chain/server extra]
+  eth-account     MIT           https://github.com/ethereum/eth-account      [chain/server extra]
+  e2b             MIT           https://github.com/e2b-dev/E2B               [e2b extra]
+  docker CLI      Apache-2.0    https://github.com/docker/cli                (called as a program)

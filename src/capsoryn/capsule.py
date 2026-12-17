@@ -41,8 +41,59 @@ class CapsuleError(Exception):
     pass
 
 
+def git_dir(workspace: Path) -> Path:
+    """The workspace's git repository lives NEXT TO the workspace, not inside it.
+
+    The sandbox mounts only the workspace. If the repository were inside it, code in the
+    sandbox could plant a hook or a config entry (core.fsmonitor, a filter driver, ...)
+    that the runtime's own git commands would then execute on the host.
+    """
+    return workspace.parent / "workspace.git"
+
+
+# Repository config is rewritten to exactly this (see secure_git_dir).
+SAFE_GIT_CONFIG = """[core]
+\trepositoryformatversion = 0
+\tfilemode = true
+\tbare = false
+\tlogallrefupdates = true
+"""
+
+# Applied to every git command the runtime runs, whatever the repository config says.
+_GIT_HARDENING = [
+    "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false",
+    "-c", "tag.gpgsign=false", "-c", "core.sshCommand=false", "-c", "protocol.allow=never",
+    "-c", "protocol.file.allow=always",
+]
+
+
+def secure_git_dir(gd: Path) -> None:
+    """Reset a repository that came from elsewhere (an import, an old layout) to a known-safe state."""
+    if gd.is_symlink() or not gd.is_dir():
+        raise CapsuleError(f"{gd.name} must be a real directory")
+    (gd / "config").write_text(SAFE_GIT_CONFIG)
+    hooks = gd / "hooks"
+    if hooks.is_symlink() or hooks.is_file():
+        hooks.unlink()
+    elif hooks.is_dir():
+        shutil.rmtree(hooks)
+    for rel in ("info/attributes", "objects/info/alternates", "objects/info/http-alternates", "commondir",
+                "gitdir"):
+        f = gd / rel
+        if f.is_symlink() or f.is_file():
+            f.unlink()
+
+
+def _migrate_legacy(workspace: Path) -> None:
+    """Capsules from before 0.1.0 kept the repository at workspace/.git: move it out."""
+    gd, legacy = git_dir(workspace), workspace / ".git"
+    if not gd.exists() and legacy.is_dir() and not legacy.is_symlink():
+        os.rename(legacy, gd)
+        secure_git_dir(gd)
+
+
 def init_excludes(workspace: Path) -> None:
-    p = workspace / ".git" / "info" / "exclude"
+    p = git_dir(workspace) / "info" / "exclude"
     p.parent.mkdir(parents=True, exist_ok=True)
     existing = p.read_text().splitlines() if p.exists() else []
     missing = [x for x in WORKSPACE_EXCLUDES if x not in existing]
@@ -65,11 +116,18 @@ def capsules_dir() -> Path:
     return home() / "capsules"
 
 
-def git(workspace: Path, *args: str) -> str:
-    env = {**os.environ, **GIT_ENV}
-    out = subprocess.run(
-        ["git", "-C", str(workspace), *args], env=env, capture_output=True, text=True
-    )
+def git(workspace: Path, *args: str, binary: bool = False):
+    """Run git on a workspace, using its repository outside the workspace and never any hooks,
+    user or system config."""
+    _migrate_legacy(workspace)
+    env = {**os.environ, **GIT_ENV, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+           "GIT_TERMINAL_PROMPT": "0"}
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    cmd = ["git", *_GIT_HARDENING, f"--git-dir={git_dir(workspace)}", f"--work-tree={workspace}", *args]
+    out = subprocess.run(cmd, env=env, capture_output=True, text=not binary, cwd=workspace)
+    if binary:
+        return out
     if out.returncode != 0:
         raise CapsuleError(f"git {' '.join(args)} failed: {out.stderr.strip()}")
     return out.stdout.strip()
@@ -116,6 +174,7 @@ class Capsule:
         else:
             ws.mkdir()
         git(ws, "init", "-q", "-b", "main")
+        secure_git_dir(git_dir(ws))
         init_excludes(ws)
         git(ws, "add", "-A")
         git(ws, "commit", "-q", "--allow-empty", "-m", "capsule: initial workspace")
@@ -248,8 +307,8 @@ class Capsule:
         v = self.events.verify()
         if not v.ok:
             problems.append(f"events.jsonl: chain broken at seq {v.bad_seq}: {v.reason}")
-        if not (self.workspace / ".git").exists():
-            problems.append("workspace/ is not a git repository")
+        if not git_dir(self.workspace).is_dir() and not (self.workspace / ".git").is_dir():
+            problems.append("workspace.git/ (the workspace repository) is missing")
         return problems
 
 
@@ -258,6 +317,18 @@ PROVIDER_PREFIXES = {
     "openai": "openai", "gpt": "openai", "o1": "openai", "o3": "openai", "o4": "openai",
     "gemini": "gemini", "deepseek": "deepseek", "ollama": "ollama",
 }
+
+
+PROVIDER_ENV = {
+    "anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY",
+    "gemini": "GEMINI_API_KEY", "deepseek": "DEEPSEEK_API_KEY",
+}
+
+
+def missing_keys(model: str) -> list[str]:
+    """Environment variables a model needs that aren't set here (names only, never values)."""
+    return [PROVIDER_ENV[p] for p in credentials_for(model)
+            if p in PROVIDER_ENV and not os.environ.get(PROVIDER_ENV[p])]
 
 
 def credentials_for(model: str) -> list[str]:

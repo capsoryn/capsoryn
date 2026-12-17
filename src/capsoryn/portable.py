@@ -14,7 +14,6 @@ import os
 import re
 import shutil
 import socket
-import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
@@ -23,7 +22,7 @@ import zstandard
 
 from . import SPEC_VERSION
 from .canonical import canonical_json, now, sha256_hex
-from .capsule import Capsule, CapsuleError, capsules_dir
+from .capsule import Capsule, CapsuleError, _migrate_legacy, capsules_dir, git, git_dir, secure_git_dir
 
 SKIP = {".lock", ".pause"}
 KEY_ENV_HINTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
@@ -79,16 +78,13 @@ def scan_secrets(cap: Capsule) -> list[str]:
                 findings.append(f"{label}: contains the value of a secret environment variable")
                 break
 
-    git_dir = cap.workspace / ".git"
+    gd = git_dir(cap.workspace)
     for p in _files(cap.root):
-        if git_dir in p.parents:
+        if gd in p.parents:
             continue  # git objects are compressed; scanned below via git itself
         check(p.relative_to(cap.root).as_posix(), p.read_bytes())
     # Every object in the workspace history, decompressed.
-    r = subprocess.run(
-        ["git", "-C", str(cap.workspace), "cat-file", "--batch-all-objects", "--batch"],
-        capture_output=True,
-    )
+    r = git(cap.workspace, "cat-file", "--batch-all-objects", "--batch", binary=True)
     buf = r.stdout
     i = 0
     while i < len(buf):
@@ -190,6 +186,10 @@ def import_(path: Path, name: str | None = None) -> Capsule:
         for rel, digest in listed.items():
             if sha256_hex((root / rel).read_bytes()) != digest:
                 raise CapsuleError(f"integrity check failed for {rel}")
+        # The repository came from elsewhere: never trust its config or hooks.
+        _migrate_legacy(root / "workspace")
+        if git_dir(root / "workspace").is_dir():
+            secure_git_dir(git_dir(root / "workspace"))
         cap = Capsule(root)
         problems = cap.validate()
         if problems:
