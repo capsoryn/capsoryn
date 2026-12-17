@@ -4,7 +4,14 @@
 
 An open-source runtime for portable AI agents. Each agent lives in an **Agent Capsule**, a plain directory holding its task, a provider-neutral transcript, a git workspace and a hash-chained event log. Because everything is in the capsule, any machine and any model can pick the work up. The format is defined in [`capsule-spec`](https://github.com/capsoryn/capsule-spec).
 
-**Status: pre-alpha (week 1).** Working now: create a capsule, run an agent in a Docker sandbox, validate the capsule and verify its event log. Coming next: checkpoints, resume after a crash, model switching, forking, export/import and on-chain anchors.
+**Status: pre-alpha (week 2).** Working now:
+- Run an agent in a Docker sandbox.
+- A checkpoint after every step.
+- Pause, resume, and restore to any checkpoint.
+- Automatic recovery after a crash (even `kill -9`).
+- Validate the capsule and verify its event log.
+
+Coming next: model switching, forking, export/import and on-chain anchors.
 
 ## Quickstart
 
@@ -21,6 +28,8 @@ capsoryn new demo --task examples/add-feature/task.json --script examples/add-fe
 capsoryn run demo          # Docker sandbox, no network
 capsoryn verify demo       # hash chain intact + Merkle root
 capsoryn validate demo     # conforms to capsule spec 0.1
+capsoryn checkpoints demo  # one checkpoint per step
+capsoryn restore demo cp-0002 && capsoryn resume demo
 ```
 
 With a real model (the key comes from your environment and is never stored in the capsule):
@@ -36,7 +45,10 @@ capsoryn run real
 | Command | What it does |
 |---|---|
 | `new NAME` | Create a capsule (`--goal` or `--task`, `--model`, `--acceptance`, `--seed DIR`) |
-| `run NAME` | Run or continue the agent (`--sandbox docker\|unsafe-local`, `--max-steps`) |
+| `run NAME` / `resume NAME` | Run or continue the agent (`--sandbox docker\|unsafe-local`, `--max-steps`). After a crash it first rolls back to the last checkpoint |
+| `pause NAME` | Ask a running agent to stop after its current step |
+| `checkpoints NAME` | List checkpoints (`*` marks the head) |
+| `restore NAME CP` | Move back to a checkpoint. Later checkpoints stay in history |
 | `ls` / `show NAME` | List capsules / show manifest and recent events |
 | `validate NAME` | Check the capsule against the spec schemas |
 | `verify NAME` | Check the event hash chain |

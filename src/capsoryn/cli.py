@@ -10,7 +10,8 @@ from typing import Annotated
 
 import typer
 
-from . import SPEC_VERSION, __version__
+from . import SPEC_VERSION, __version__, checkpoint
+from .agent import PAUSE_FILE
 from .agent import run as run_agent
 from .capsule import DEFAULT_IMAGE, Capsule, CapsuleError, capsules_dir, home
 from .events import merkle_root
@@ -111,6 +112,7 @@ def new(
 
 
 @app.command("run")
+@app.command("resume", help="Continue a paused, failed or crashed capsule (same as run).")
 def run_cmd(
     name: str,
     sandbox: Annotated[str, typer.Option(help="docker | unsafe-local")] = "docker",
@@ -135,6 +137,10 @@ def run_cmd(
         elif t == "tool_result":
             line = ("ok " if d["ok"] else "ERR ") + d["output_preview"].splitlines()[0][:100] \
                 if d["output_preview"] else ("ok" if d["ok"] else "ERR")
+        elif t == "checkpoint":
+            line = f"{d['id']}  workspace {d['workspace_commit'][:10]}"
+        elif t in ("recover", "restore"):
+            line = f"back to {d['to_checkpoint']} (dropped {d['dropped_messages']} messages)"
         elif t == "acceptance":
             line = f"{d['command']} -> exit {d['exit_code']} ({'PASS' if d['passed'] else 'FAIL'})"
         else:
@@ -198,3 +204,48 @@ def verify(name: str) -> None:
         raise typer.Exit(1)
     root = merkle_root([e["hash"] for e in cap.events.read()])
     typer.secho(f"intact: {v.count} events, root {root}", fg="green")
+
+
+@app.command()
+def checkpoints(name: str) -> None:
+    """List a capsule's checkpoints (* = head)."""
+    cap = open_capsule(name)
+    head = cap.manifest["head"]
+    cps = checkpoint.list_all(cap)
+    if not cps:
+        typer.echo("no checkpoints yet")
+        return
+    for cp in cps:
+        u = cp["usage"]
+        mark = "*" if cp["id"] == head else " "
+        typer.echo(
+            f"{mark} {cp['id']}  {cp['created_at'][:19]}  {cp['model']:<28} "
+            f"msgs={cp['transcript_len']:<4} tokens={u['input_tokens'] + u['output_tokens']:<7} "
+            f"${u['cost_usd']:.4f}  {cp['workspace_commit'][:10]}  parent={cp['parent']}"
+        )
+
+
+@app.command()
+def restore(name: str, checkpoint_id: str) -> None:
+    """Move a capsule back to a checkpoint (later checkpoints stay in history)."""
+    cap = open_capsule(name)
+    try:
+        with cap.lock():
+            checkpoint.restore(cap, checkpoint_id)
+    except CapsuleError as e:
+        fail(str(e))
+    typer.secho(f"restored {name} to {checkpoint_id}; status paused. Continue with: "
+                f"capsoryn resume {name}", fg="green")
+
+
+@app.command()
+def pause(name: str) -> None:
+    """Ask a running capsule to stop after its current step."""
+    cap = open_capsule(name)
+    try:
+        with cap.lock():
+            fail(f"{name} is not running (status: {cap.manifest['status']})")
+    except CapsuleError:
+        pass  # lock held -> a run is active
+    (cap.root / PAUSE_FILE).touch()
+    typer.echo(f"pause requested; {name} will stop after the current step")

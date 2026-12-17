@@ -10,6 +10,7 @@
     "model",
     "workspace_commit",
     "state_sha256",
+    "transcript_len",
     "events",
     "event_root"
   ],
@@ -73,6 +74,10 @@
           "type": "number"
         }
       }
+    },
+    "transcript_len": {
+      "type": "integer",
+      "minimum": 0
     }
   }
 }

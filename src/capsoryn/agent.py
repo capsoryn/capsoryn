@@ -6,14 +6,16 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import checkpoint
 from .canonical import sha256_hex
 from .capsule import Capsule, CapsuleError
 from .gateway import ModelError, get_model
 from .redact import redact
-from .sandbox import make_sandbox
+from .sandbox import cleanup_orphans, make_sandbox
 from .tools import TOOLS, execute
 
 DEFAULT_MAX_STEPS = 30
+PAUSE_FILE = ".pause"
 PREVIEW = 400
 
 SYSTEM_PROMPT = """You are an autonomous software agent working inside a sandboxed workspace \
@@ -23,7 +25,7 @@ work by running commands, and call `finish` with a short summary when the task i
 
 @dataclass
 class RunResult:
-    status: str  # completed | failed | budget_exceeded | interrupted
+    status: str  # completed | failed | budget_exceeded | interrupted | paused
     reason: str
     steps: int
     input_tokens: int
@@ -49,12 +51,21 @@ def run(
 ) -> RunResult:
     emit = on_event or (lambda ev: None)
 
+    def emit_cp(record: dict) -> None:
+        emit(cap.events.read()[-1])
+
     def log(type_: str, data: dict) -> dict:
         ev = cap.events.append(type_, data)
         emit(ev)
         return ev
 
     with cap.lock():
+        m = cap.manifest
+        if sandbox_kind == "docker":
+            cleanup_orphans(m["capsule_id"])
+        rec = checkpoint.recover_if_needed(cap)
+        if rec.needed:
+            emit(cap.events.read()[-1])
         m = cap.manifest
         if m["status"] in ("completed",):
             raise CapsuleError(f"capsule {m['name']!r} is already {m['status']}")
@@ -67,25 +78,43 @@ def run(
         if not cap.transcript():
             cap.add_message({"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]})
             cap.add_message({"role": "user", "content": [{"type": "text", "text": task_prompt(task)}]})
+        if not cap.manifest["head"]:
+            emit_cp(checkpoint.create(cap, m["model"]))
 
         cap.update_manifest(status="running")
         log("run_started", {"model": model.name, "sandbox": sandbox_kind})
         t0 = time.monotonic()
         steps = in_tok = out_tok = 0
         cost = 0.0
+        # Token/cost budgets are per capsule: start from what earlier runs already used.
+        base = checkpoint.load(cap, cap.manifest["head"])["usage"]
+        pause_flag = cap.root / PAUSE_FILE
+        pause_flag.unlink(missing_ok=True)
+
+        def usage() -> dict:
+            return {"input_tokens": base["input_tokens"] + in_tok,
+                    "output_tokens": base["output_tokens"] + out_tok,
+                    "cost_usd": round(base["cost_usd"] + cost, 6)}
+
         status, reason, finished = "failed", "", False
         interrupted: BaseException | None = None
         passed = None
         try:
             sandbox.start()
             while not finished:
+                if pause_flag.exists():
+                    pause_flag.unlink(missing_ok=True)
+                    status, reason = "paused", "pause requested"
+                    break
                 if steps >= limit_steps:
                     status, reason = "budget_exceeded", f"max_steps {limit_steps} reached"
                     break
-                if budget.get("max_tokens") and in_tok + out_tok >= budget["max_tokens"]:
+                u = usage()
+                used = u["input_tokens"] + u["output_tokens"]
+                if budget.get("max_tokens") and used >= budget["max_tokens"]:
                     status, reason = "budget_exceeded", f"max_tokens {budget['max_tokens']} reached"
                     break
-                if budget.get("max_usd") is not None and cost >= budget["max_usd"] > 0:
+                if budget.get("max_usd") is not None and u["cost_usd"] >= budget["max_usd"] > 0:
                     status, reason = "budget_exceeded", f"max_usd {budget['max_usd']} reached"
                     break
                 if budget.get("max_wall_s") and time.monotonic() - t0 >= budget["max_wall_s"]:
@@ -122,7 +151,6 @@ def run(
                     # Model replied without acting; nudge it so the loop can't stall silently.
                     cap.add_message({"role": "user", "content": [{"type": "text", "text":
                         "Continue with the tools, or call `finish` if the task is complete."}]})
-                    continue
 
                 for c in turn.tool_calls:
                     log("tool_call", {"id": c.id, "name": c.name, "arguments": c.arguments})
@@ -138,6 +166,8 @@ def run(
                     if res.finished:
                         finished = True
                         reason = res.output
+                # One checkpoint per step: a crash loses at most the step in progress.
+                emit_cp(checkpoint.create(cap, turn.model, usage()))
 
             if finished:
                 acc = task.get("acceptance")
@@ -163,7 +193,7 @@ def run(
             sandbox.stop()
 
         manifest_status = {"completed": "completed", "budget_exceeded": "paused",
-                           "interrupted": "paused"}.get(status, "failed")
+                           "interrupted": "paused", "paused": "paused"}.get(status, "failed")
         log("run_ended", {"status": status, "reason": reason[:500], "steps": steps})
         cap.update_manifest(status=manifest_status)
         if interrupted is not None and not isinstance(interrupted, KeyboardInterrupt):

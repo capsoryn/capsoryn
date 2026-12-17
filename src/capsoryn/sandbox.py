@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Protocol
 
 MAX_OUTPUT = 20_000
+LABEL = "sh.capsoryn.capsule"
 
 
 class SandboxError(Exception):
@@ -52,6 +53,7 @@ class DockerSandbox:
         cpus: str = "1",
         pids: int = 256,
         label: str = "",
+        capsule_id: str = "",
     ):
         if network != "none":
             raise SandboxError("network allowlists are not implemented yet; use network 'none'")
@@ -59,6 +61,7 @@ class DockerSandbox:
         self.image = image
         self.memory, self.cpus, self.pids = memory, cpus, pids
         self.name = f"capsoryn-{label or 'run'}-{secrets.token_hex(4)}"
+        self.capsule_id = capsule_id
         self.started = False
 
     @staticmethod
@@ -75,6 +78,7 @@ class DockerSandbox:
     def start(self) -> None:
         cmd = [
             "docker", "run", "-d", "--rm", "--name", self.name,
+            "--label", f"{LABEL}={self.capsule_id}",
             "--network", "none",
             "--memory", self.memory, "--cpus", self.cpus, "--pids-limit", str(self.pids),
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -135,10 +139,25 @@ class UnsafeLocalSandbox:
         pass
 
 
+def cleanup_orphans(capsule_id: str) -> int:
+    """Remove containers left behind by a run of this capsule that died (e.g. kill -9)."""
+    if not shutil.which("docker"):
+        return 0
+    r = subprocess.run(
+        ["docker", "ps", "-aq", "--filter", f"label={LABEL}={capsule_id}"],
+        capture_output=True, text=True,
+    )
+    ids = r.stdout.split()
+    if ids:
+        subprocess.run(["docker", "rm", "-f", *ids], capture_output=True)
+    return len(ids)
+
+
 def make_sandbox(kind: str, workspace: Path, manifest: dict) -> Sandbox:
     if kind == "docker":
         sb = manifest["sandbox"]
-        return DockerSandbox(workspace, sb["image"], sb["network"], label=manifest["name"][:20])
+        return DockerSandbox(workspace, sb["image"], sb["network"], label=manifest["name"][:20],
+                             capsule_id=manifest["capsule_id"])
     if kind == "unsafe-local":
         return UnsafeLocalSandbox(workspace)
     raise SandboxError(f"unknown sandbox {kind!r} (use 'docker' or 'unsafe-local')")

@@ -33,6 +33,8 @@
             "tool_result",
             "acceptance",
             "checkpoint",
+            "restore",
+            "recover",
             "model_switch",
             "fork",
             "migrate",

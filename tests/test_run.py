@@ -27,7 +27,8 @@ def check_completed(cap, r):
     assert cap.manifest["status"] == "completed"
     assert cap.validate() == []
     types = [e["type"] for e in cap.events.read()]
-    assert types[:2] == ["capsule_created", "run_started"]
+    assert types[:3] == ["capsule_created", "checkpoint", "run_started"]
+    assert types.count("checkpoint") == 6  # initial + one per step
     assert types[-2:] == ["acceptance", "run_ended"]
     # every tool_call is followed by its tool_result before the next model call
     assert types.count("tool_call") == types.count("tool_result") == 5
