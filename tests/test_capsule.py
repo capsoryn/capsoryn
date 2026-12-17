@@ -72,6 +72,7 @@ def test_credentials_for():
 
 def test_status_probes_do_not_block_runs(capsoryn_home):
     import threading
+    import time
 
     from capsoryn.capsule import Capsule
 
@@ -80,8 +81,11 @@ def test_status_probes_do_not_block_runs(capsoryn_home):
     seen_locked = []
 
     def probe():
+        # far busier than the dashboard (a few probes a second), but not a zero-gap loop,
+        # which would starve any exclusive flock
         while not stop.is_set():
             seen_locked.append(cap.is_locked())
+            time.sleep(0.002)
 
     threads = [threading.Thread(target=probe) for _ in range(4)]
     for t in threads:
