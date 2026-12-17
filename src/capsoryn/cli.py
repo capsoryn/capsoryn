@@ -196,15 +196,54 @@ def validate(name: str) -> None:
 
 
 @app.command()
-def verify(name: str) -> None:
-    """Check the event log's hash chain."""
+def verify(
+    name: str,
+    onchain: Annotated[bool, typer.Option("--onchain", help="Also check anchors on-chain.")] = False,
+) -> None:
+    """Check the event hash chain and every checkpoint's root (and anchors with --onchain)."""
+    from . import anchor as anc
+
     cap = open_capsule(name)
-    v = cap.events.verify()
-    if not v.ok:
-        typer.secho(f"BROKEN at seq {v.bad_seq}: {v.reason}", fg="red")
+    problems = anc.verify_local(cap)
+    if problems:
+        for p in problems:
+            typer.secho(f"BROKEN: {p}", fg="red")
         raise typer.Exit(1)
-    root = merkle_root([e["hash"] for e in cap.events.read()])
-    typer.secho(f"intact: {v.count} events, root {root}", fg="green")
+    events = cap.events.read()
+    root = merkle_root([e["hash"] for e in events])
+    typer.secho(f"intact: {len(events)} events, {len(checkpoint.committed_ids(cap))} checkpoint "
+                f"roots match, root {root}", fg="green")
+    if onchain:
+        checks = anc.verify_onchain(cap)
+        if not checks:
+            typer.echo("no anchors yet (capsoryn anchor NAME --network ...)")
+        for c in checks:
+            typer.secho(f"{'OK ' if c.ok else 'BAD'} {c.checkpoint}: {c.reason}  {c.explorer or c.tx_hash}",
+                        fg="green" if c.ok else "red")
+        if any(not c.ok for c in checks):
+            raise typer.Exit(1)
+
+
+@app.command("anchor")
+def anchor_cmd(
+    name: str,
+    network: Annotated[str, typer.Option(help="rh-testnet | rh-mainnet | local")] = "rh-testnet",
+    checkpoint_id: Annotated[str | None, typer.Option("--checkpoint", help="Default: head.")] = None,
+    keystore: Annotated[str | None, typer.Option(help="Foundry keystore name or path.")] = None,
+) -> None:
+    """Publish a checkpoint's event root on-chain (ReceiptRegistry)."""
+    from . import anchor as anc
+
+    cap = open_capsule(name)
+    try:
+        acct = anc.load_account(keystore)
+        e = anc.anchor(cap, checkpoint_id, network, acct)
+    except CapsuleError as err:
+        fail(str(err))
+    net = anc.NETWORKS[network]
+    link = f"{net['explorer']}/tx/{e['tx_hash']}" if net.get("explorer") else e["tx_hash"]
+    typer.secho(f"anchored {name} {e['checkpoint']} root {e['event_root'][:16]}… in block "
+                f"{e['block']}: {link}", fg="green")
 
 
 @app.command()
@@ -243,11 +282,8 @@ def restore(name: str, checkpoint_id: str) -> None:
 def pause(name: str) -> None:
     """Ask a running capsule to stop after its current step."""
     cap = open_capsule(name)
-    try:
-        with cap.lock():
-            fail(f"{name} is not running (status: {cap.manifest['status']})")
-    except CapsuleError:
-        pass  # lock held -> a run is active
+    if not cap.is_locked():
+        fail(f"{name} is not running (status: {cap.manifest['status']})")
     (cap.root / PAUSE_FILE).touch()
     typer.echo(f"pause requested; {name} will stop after the current step")
 
@@ -372,3 +408,63 @@ def inspect(path: Path) -> None:
     except CapsuleError as e:
         fail(str(e))
     typer.echo(json.dumps(info, indent=2))
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option(help="Bind address.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port.")] = 7777,
+    hosted: Annotated[bool, typer.Option("--hosted", help="Multi-user: wallet sign-in + credits.")] = False,
+    domain: Annotated[str, typer.Option(help="Hosted: the site's domain for sign-in.")] = "localhost:3000",
+    models: Annotated[str, typer.Option(help="Hosted: comma-separated models users may pick.")] = "",
+    daily_cap: Annotated[float | None, typer.Option(help="Hosted: global USD spend cap per day.")] = None,
+) -> None:
+    """Start the API the web dashboard talks to."""
+    try:
+        from .server import Config
+        from .server import serve as run_server
+    except ImportError:
+        fail("the server needs: pip install 'capsoryn[server]'")
+    secret = os.environ.get("CAPSORYN_SESSION_SECRET", "")
+    cfg = Config(hosted=hosted, base_home=home(), domain=domain,
+                 allowed_models=[m.strip() for m in models.split(",") if m.strip()],
+                 daily_cap_usd=daily_cap, cookie_secure=hosted and not domain.startswith("localhost"))
+    if secret:
+        cfg.secret = secret.encode()
+    if hosted and host not in ("127.0.0.1", "localhost") and not secret:
+        fail("set CAPSORYN_SESSION_SECRET when serving hosted mode publicly")
+    typer.echo(f"capsoryn API on http://{host}:{port} ({'hosted' if hosted else 'local'} mode, "
+               f"data in {home()})")
+    run_server(host, port, cfg)
+
+
+credits_app = typer.Typer(help="Hosted mode: manage prepaid, non-transferable credits.")
+app.add_typer(credits_app, name="credits")
+
+
+@credits_app.command("grant")
+def credits_grant(address: str, usd: float, note: str = "") -> None:
+    """Give a wallet credits (operator only)."""
+    from .ledger import Ledger, LedgerError
+
+    led = Ledger(home() / "ledger.db")
+    try:
+        led.grant(address, usd, note)
+    except LedgerError as e:
+        fail(str(e))
+    typer.echo(f"{address}: balance ${led.balance(address):.4f}")
+
+
+@credits_app.command("balance")
+def credits_balance(address: str) -> None:
+    """Show a wallet's balance and recent entries."""
+    from .ledger import Ledger, LedgerError
+
+    led = Ledger(home() / "ledger.db")
+    try:
+        typer.echo(f"balance ${led.balance(address):.4f}")
+        for h in led.history(address, 10):
+            where = f"{h['capsule'] or ''} {h['note'] or ''}"
+            typer.echo(f"  {h['ts'][:19]} {h['kind']:<6} {h['delta_usd']:+.4f} {where}")
+    except LedgerError as e:
+        fail(str(e))

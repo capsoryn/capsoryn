@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -90,6 +91,9 @@ def run(
         # Token/cost budgets are per capsule: start from what earlier runs already used.
         base = checkpoint.load(cap, cap.manifest["head"])["usage"]
         pause_flag = cap.root / PAUSE_FILE
+        # Set by a hosted server: the user's remaining credit for this run.
+        env_cap = os.environ.get("CAPSORYN_RUN_MAX_USD")
+        run_max_usd = float(env_cap) if env_cap else None
         pause_flag.unlink(missing_ok=True)
 
         def usage() -> dict:
@@ -118,6 +122,9 @@ def run(
                     break
                 if budget.get("max_usd") is not None and u["cost_usd"] >= budget["max_usd"] > 0:
                     status, reason = "budget_exceeded", f"max_usd {budget['max_usd']} reached"
+                    break
+                if run_max_usd is not None and cost >= run_max_usd:
+                    status, reason = "budget_exceeded", f"run credit limit ${run_max_usd} reached"
                     break
                 if budget.get("max_wall_s") and time.monotonic() - t0 >= budget["max_wall_s"]:
                     status, reason = "budget_exceeded", f"max_wall_s {budget['max_wall_s']} reached"
@@ -164,9 +171,12 @@ def run(
 
                 for c in turn.tool_calls:
                     log("tool_call", {"id": c.id, "name": c.name, "arguments": c.arguments})
+                    t_tool = time.monotonic()
                     res = execute(c.name, c.arguments, cap.workspace, sandbox)
+                    tool_ms = int((time.monotonic() - t_tool) * 1000)
                     log("tool_result", {
-                        "id": c.id, "ok": res.ok, "output_sha256": sha256_hex(res.output),
+                        "id": c.id, "ok": res.ok, "duration_ms": tool_ms,
+                        "output_sha256": sha256_hex(res.output),
                         "output_preview": res.output[:PREVIEW],
                     })  # fmt: skip
                     cap.add_message({
@@ -182,10 +192,13 @@ def run(
             if finished:
                 acc = task.get("acceptance")
                 if acc:
+                    t_acc = time.monotonic()
                     r = sandbox.exec(acc["command"], float(acc.get("timeout_s", 300)))
+                    acc_ms = int((time.monotonic() - t_acc) * 1000)
                     passed = r.exit_code == 0
                     log("acceptance", {
                         "command": acc["command"], "exit_code": r.exit_code, "passed": passed,
+                        "duration_ms": acc_ms,
                         "output_preview": r.output[-PREVIEW:],
                     })  # fmt: skip
                     status = "completed" if passed else "failed"

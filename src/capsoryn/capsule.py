@@ -9,8 +9,10 @@ import re
 import secrets
 import shutil
 import subprocess
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +50,14 @@ def init_excludes(workspace: Path) -> None:
         p.write_text("\n".join([*existing, "# capsoryn", *missing]) + "\n")
 
 
+# A server handling several users sets this per request instead of the env var.
+HOME_OVERRIDE: ContextVar[Path | None] = ContextVar("capsoryn_home", default=None)
+
+
 def home() -> Path:
+    override = HOME_OVERRIDE.get()
+    if override is not None:
+        return override
     return Path(os.environ.get("CAPSORYN_HOME", Path.home() / ".capsoryn"))
 
 
@@ -196,11 +205,31 @@ class Capsule:
         """Only one runtime process may drive a capsule at a time."""
         fd = os.open(self.root / ".lock", os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise CapsuleError("capsule is in use by another process") from None
+            # status probes hold a shared lock for an instant; wait them out, not a real run
+            deadline = time.monotonic() + 2.0
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > deadline:
+                        raise CapsuleError("capsule is in use by another process") from None
+                    time.sleep(0.05)
             yield
+        finally:
+            os.close(fd)
+
+    def is_locked(self) -> bool:
+        """True while a runtime process holds the capsule. Never blocks or disturbs that process."""
+        try:
+            fd = os.open(self.root / ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return False
+        except BlockingIOError:
+            return True
         finally:
             os.close(fd)
 

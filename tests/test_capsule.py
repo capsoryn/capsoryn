@@ -68,3 +68,30 @@ def test_credentials_for():
     assert credentials_for("claude-sonnet-5-5") == ["anthropic"]
     assert credentials_for("gpt-5") == ["openai"]
     assert credentials_for("ollama/llama3") == []
+
+
+def test_status_probes_do_not_block_runs(capsoryn_home):
+    import threading
+
+    from capsoryn.capsule import Capsule
+
+    cap = Capsule.create("probe", {"goal": "g"}, "fake")
+    stop = threading.Event()
+    seen_locked = []
+
+    def probe():
+        while not stop.is_set():
+            seen_locked.append(cap.is_locked())
+
+    threads = [threading.Thread(target=probe) for _ in range(4)]
+    for t in threads:
+        t.start()
+    try:
+        for _ in range(50):
+            with cap.lock():
+                assert cap.is_locked()
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+    assert not cap.is_locked()
