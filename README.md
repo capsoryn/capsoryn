@@ -13,7 +13,7 @@ An open-source runtime for portable AI agents. Each agent lives in an **Agent Ca
 - **Verify** the hash-chained log, and publish **receipts on Robinhood Chain**.
 - A web dashboard and API, with an optional hosted mode (wallet sign-in, metered credits).
 
-Docs: [quickstart](docs/quickstart.md), [architecture](docs/architecture.md), [honest limits](docs/limits.md), [security model](docs/security.md), [receipts](docs/chain.md), [bench](docs/bench.md), [smoke report](docs/smoke.md), [demo](docs/demo.md).
+Website and docs: [capsoryn.xyz](https://capsoryn.xyz). In this repo: [quickstart](docs/quickstart.md), [architecture](docs/architecture.md), [honest limits](docs/limits.md), [security model](docs/security.md), [receipts](docs/chain.md), [bench](docs/bench.md), [smoke report](docs/smoke.md), [demo](docs/demo.md).
 
 ## Quickstart
 
