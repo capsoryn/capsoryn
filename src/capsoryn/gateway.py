@@ -225,26 +225,80 @@ def _unwrap_file(v: str) -> str:
     return out.removeprefix("\n")
 
 
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "/": "/"}
+
+
+def _unescape_once(v: str) -> str:
+    """Undo one layer of JSON escaping, also when stray quotes make it invalid JSON."""
+    try:
+        out = json.loads(f'"{v}"')
+        out.encode()  # half an emoji can't be written to a file
+        return out
+    except ValueError:
+        return re.sub(r"\\(.)", lambda m: _ESCAPES.get(m[1], m[0]), v)
+
+
+_FENCE = re.compile(r"\s*```[a-z]*(?:\n|\\+n)")
+
+
+def _is_python(v: str) -> bool:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return bool(ast.parse(v).body)
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return False
+
+
+def _repair_python(sent: str) -> str | None:
+    """Recover a Python file that arrived garbled: layers of escaping, code fences, the end of the
+    model's own call. A repair counts only if the result is valid Python; otherwise None."""
+    bases = [sent]
+    body = _FENCE.sub("", sent, count=1) if _FENCE.match(sent) else sent
+    cut = re.search(r"""(?:\n|\\+n)\s*```""", body)
+    if cut:
+        bases.append(body[: cut.start()])
+    for m in re.finditer(r"""["']{1,3}\s*,?\s*(?:path\s*=[^\n]*)?\)?[\s`)]*$""", body[-200:]):
+        bases.append(body[: len(body) - len(body[-200:]) + m.start()])
+    for base in bases:
+        v = base
+        for _ in range(4):
+            if _is_python(v) and v != sent:
+                return v.strip("\n") + "\n"
+            if "\\" not in v:
+                break
+            v = re.sub(r"\\(.)", lambda m: _ESCAPES.get(m[1], m[0]), v)
+        # layers mixed within one file
+        v = re.sub(r"\\+([\"'])", r"\1", re.sub(r"\\+n", "\n", base))
+        if v != sent and _is_python(v):
+            return v.strip("\n") + "\n"
+    return None
+
+
 def unescape_gigachat_args(args: dict[str, Any]) -> dict[str, Any]:
     """GigaChat-2-Max and -Pro often return multi-line strings escaped once too often: no real
     newlines, literal backslash-n instead, so a written file is one broken line. Decode such
-    strings. Strings that already contain a newline, or no backslash-n, are left alone, except
-    file contents wrapped whole in a string literal (see _unwrap_file)."""
+    strings. File contents sometimes arrive escaped several times, so those are decoded until
+    real lines appear. Strings that already contain a newline, or no backslash-n, are left alone,
+    except file contents wrapped whole in a string literal (see _unwrap_file)."""
 
     def fix(k: str, v: Any) -> Any:
         if not isinstance(v, str) or "\\n" not in v:
             return v
         if k == "content" and (out := _unwrap_file(v)) != v:
             return out
-        if "\n" in v:
-            return v
-        try:
-            out = json.loads(f'"{v}"')
-            return out if isinstance(out, str) else v
-        except json.JSONDecodeError:
-            return v.replace("\\n", "\n").replace("\\t", "\t")
+        for _ in range(4 if k == "content" else 1):
+            if "\n" in v or "\\n" not in v:
+                break
+            v = _unescape_once(v)
+        return v
 
-    return {k: fix(k, v) for k, v in args.items()}
+    fixed = {k: fix(k, v) for k, v in args.items()}
+    sent, got = args.get("content"), fixed.get("content")
+    if isinstance(sent, str) and str(args.get("path", "")).endswith(".py") and len(sent) < 200_000:
+        if not _is_python(got) and (repaired := _repair_python(sent)):
+            fixed["content"] = repaired
+    return fixed
 
 
 def price_table() -> dict[str, tuple[float, float]]:

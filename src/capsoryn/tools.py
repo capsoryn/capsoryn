@@ -74,6 +74,15 @@ class ToolError(Exception):
     pass
 
 
+def workspace_path(value: Any) -> str:
+    """The path a file tool was given, relative to the workspace. The sandbox mounts it at
+    /workspace, so a model may well use that absolute path; every check still runs after this."""
+    rel = str(value or "")
+    if rel == "/workspace":
+        return "."
+    return rel.removeprefix("/workspace/")
+
+
 def safe_path(workspace: Path, rel: str) -> Path:
     """Resolve `rel` inside the workspace; refuse anything (incl. symlinks) that escapes."""
     root = workspace.resolve()
@@ -143,7 +152,7 @@ def execute(name: str, args: dict[str, Any], workspace: Path, sandbox: Sandbox) 
             r = sandbox.exec(cmd, command_timeout(args.get("timeout_s")))
             return ToolResult(r.exit_code == 0, f"exit code: {r.exit_code}\n{r.output}")
         if name == "read_file":
-            rel = str(args.get("path", ""))
+            rel = workspace_path(args.get("path"))
             safe_path(workspace, rel)
             fd = _open_beneath(workspace, rel, os.O_RDONLY)
             with os.fdopen(fd, "rb") as f:
@@ -152,7 +161,7 @@ def execute(name: str, args: dict[str, Any], workspace: Path, sandbox: Sandbox) 
                 data = f.read(MAX_READ).decode("utf-8", errors="replace")
             return ToolResult(True, data)
         if name == "write_file":
-            rel = str(args.get("path", ""))
+            rel = workspace_path(args.get("path"))
             safe_path(workspace, rel)
             content = args.get("content")
             if not isinstance(content, str):
@@ -164,7 +173,7 @@ def execute(name: str, args: dict[str, Any], workspace: Path, sandbox: Sandbox) 
                 f.write(content.encode("utf-8"))
             return ToolResult(True, f"wrote {len(content.encode())} bytes to {args['path']}")
         if name == "list_files":
-            base = safe_path(workspace, str(args.get("path") or "."))
+            base = safe_path(workspace, workspace_path(args.get("path")) or ".")
             root = workspace.resolve()
             files = []
             for dirpath, dirnames, filenames in os.walk(base):

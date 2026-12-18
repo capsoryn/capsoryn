@@ -132,6 +132,12 @@ def test_file_tools_never_follow_symlinks(capsoryn_home, tmp_path):
     # ordinary use still works, including creating parent directories
     assert call("write_file", path="a/b/c.txt", content="ok").ok
     assert call("read_file", path="a/b/c.txt").output == "ok"
+    # the sandbox's own name for the workspace works too, and doesn't open a way out
+    assert call("write_file", path="/workspace/d.txt", content="d").ok and (ws / "d.txt").read_text() == "d"
+    assert "d.txt" in call("list_files", path="/workspace/").output
+    for path in ("/workspace/../x.txt", "/workspace//etc/passwd", "/workspace/dirlink/secret.txt",
+                 "/workspace/.git/x"):
+        assert not call("write_file", path=path, content="pwned").ok, path
 
 
 @pytest.mark.docker

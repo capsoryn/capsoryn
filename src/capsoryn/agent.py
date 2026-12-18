@@ -20,9 +20,25 @@ DEFAULT_MAX_STEPS = 30
 PAUSE_FILE = ".pause"
 PREVIEW = 400
 
-SYSTEM_PROMPT = """You are an autonomous software agent working inside a sandboxed workspace \
-(/workspace, no network). Use the tools to complete the task. Work in small steps, check your \
-work by running commands, and call `finish` with a short summary when the task is complete."""
+SYSTEM_PROMPT = """You are an autonomous software agent working inside a sandboxed workspace (/workspace, no \
+network). Use the tools to complete the task. Work in small steps, check your work by running \
+commands, and call `finish` with a short summary when the task is complete.
+
+Files: a file exists only after you save it with the `write_file` tool. Code shown in a message is \
+not saved, so save every file before you run anything. Commands already start in /workspace. Give \
+file tools paths relative to it, such as `main.py`. Unless the task says otherwise, keep files at \
+the top level.
+
+Python tests: put unittest tests in their own file named `test_<module>.py`, next to the module, \
+so `python -m unittest` finds them. "Ran 0 tests" means the tests were not found, not that they \
+passed.
+
+When a check fails, read the error and decide which side is wrong before changing anything. \
+Don't write the same file again unchanged. Fix the code if the code is wrong. Change a test only \
+if its expected value is wrong by the task's own rules, never just to make it pass.
+
+If the task gives a success check, run that exact command and see it pass before you call \
+`finish`."""
 
 
 @dataclass
@@ -182,7 +198,8 @@ def run(
                 if not turn.tool_calls:
                     # Model replied without acting; nudge it so the loop can't stall silently.
                     cap.add_message({"role": "user", "content": [{"type": "text", "text":
-                        "Continue with the tools, or call `finish` if the task is complete."}]})
+                        "Continue with the tools. Code in a message is not saved; use `write_file`. "
+                        "Call `finish` if the task is complete."}]})
 
                 for c in turn.tool_calls:
                     log("tool_call", {"id": c.id, "name": c.name, "arguments": c.arguments})

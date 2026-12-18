@@ -17,7 +17,9 @@ The first public release. Capsule spec 0.1.
 - If the sandbox itself dies mid-run, the run stops as `paused`, and `resume` redoes the unfinished step in a new sandbox.
 - A run killed after it logged its end no longer runs again on resume (the log decides the status).
 - Budgets per capsule (steps, tokens, USD, wall time) and per run (`CAPSORYN_RUN_MAX_USD`).
-- GigaChat sometimes sends a whole file wrapped in a string literal, which used to leave a file with no working code. The runtime now takes the file out of the wrapper.
+- GigaChat sometimes garbles a Python file it writes: wrapped in a string literal or a code fence, or escaped several times. The runtime recovers the file, and keeps a repair only if the result is valid Python.
+- File tools accept `/workspace/...` paths, the name the sandbox itself uses. They used to be refused.
+- Clearer agent instructions: save files before running them, where tests go, and never change a test just to make it pass.
 - Context compaction when the transcript outgrows the model's window.
 
 ### Move between models and machines

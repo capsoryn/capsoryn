@@ -1,5 +1,7 @@
 """GigaChat support: credentials, scrubbing, and verified TLS (no network)."""
 
+import json
+
 import pytest
 
 from capsoryn import gateway
@@ -97,6 +99,40 @@ def test_unescape_gigachat_args():
     assert fix({"content": 'say "hi"\\nbye'})["content"] == 'say "hi"\nbye'  # not valid JSON: plain fallback
     real = {"content": 'line one\nprint("a\\nb")\n', "n": 3}
     assert fix(real) == real  # already multi-line, or not a string: untouched
+
+
+def test_unescape_gigachat_file_escaped_several_times():
+    code = 'import re\n\ndef f(t):\n\treturn re.split(r"\\d", t + "a\\nb")\n'
+    sent = code
+    for _ in range(3):
+        sent = json.dumps(sent)[1:-1]
+        assert gateway.unescape_gigachat_args({"content": sent})["content"] == code
+    # quotes left unescaped make it invalid JSON; the layers still come off one by one
+    assert gateway.unescape_gigachat_args({"content": 'a = "x"\\\\nb = 1'})["content"] == 'a = "x"\nb = 1'
+    # a command loses one layer only, so an escape meant for the shell survives
+    assert gateway.unescape_gigachat_args({"command": "printf 'a\\\\nb'"})["command"] == "printf 'a\\nb'"
+
+
+def test_repair_garbled_python():
+    def fix(content, path="t.py"):
+        return gateway.unescape_gigachat_args({"path": path, "content": content})["content"]
+
+    code = 'import os\n\ndef f(a):\n    """Doc."""\n    return a + "x"\n'
+    esc = json.dumps(code)[1:-1]
+    twice = json.dumps(esc)[1:-1]
+    # all recorded from real runs: the call's own tail, code fences, layers mixed in one file
+    assert fix(twice + '",\n    ') == code
+    assert fix("```python\\n" + esc + '```\n", path="/workspace/t.py")\n```') == code
+    rest = json.dumps(json.dumps(code[11:])[1:-1])[1:-1]
+    assert fix("import os\\n\\n" + rest + "\n```\n', path='./t.py'\n)") == code
+    assert fix("```python\n" + code + "```") == code
+    # valid Python is never touched, and a file that can't be recovered stays as it was sent
+    for ok in (code, 'print("""```python\nx = 1\n```""")\n', "s = 'a\\\\nb'\nt = 1\n"):
+        assert fix(ok) == ok
+    for broken in ("def f(:\n    return 1\n", "print('a\n"):
+        assert fix(broken) == broken
+    fenced = "```python\n" + code + "```\n"
+    assert fix(fenced, "README.md") == fenced  # only Python files can be checked
 
 
 def test_unwrap_gigachat_file():
