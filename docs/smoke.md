@@ -85,10 +85,26 @@ python scripts/smoke.py --sandbox docker --crash-trials 10 --report smoke.md
 | K5 nothing private committed | PASS | No `.env`, keystores or capsules in any repo. |
 | Recovery bench | PASS | 98 of 98 runs killed mid-run recovered ([bench](bench.md)). |
 
+## Real models: GigaChat, 2026-12-18
+
+Section G run on Sber's GigaChat (personal account) with `examples/add-feature`, the B3 task (12-step budget). Script: one capsule per item, run one at a time, because the personal tier accepts one request at once; in a first, parallel attempt two of three runs got HTTP 429, which the runtime logged before stopping cleanly. LiteLLM has no price for GigaChat, so costs show as not priced. The run recorded here used 46k tokens (about 155k with the first attempt).
+
+| Item | Result | Evidence |
+|---|---|---|
+| G1 GigaChat-2-Max runs the task | PASS | Completed in 4 steps, acceptance passed. |
+| G2 GigaChat-2-Pro, same | FAIL (model) | Its tool arguments include stray JSON punctuation (`",` and an indent) inside the file text, so `calc.py` doesn't parse; it ran out of steps. |
+| G3 GigaChat-2, same | FAIL (model) | Said it was done after 3 steps without writing the files; acceptance failed. |
+| G4 local model via Ollama | skipped | Optional item. |
+| G5 mid-task switch Max > Pro | PASS | Max took 2 steps, `switch`, Pro finished in 2 more; acceptance passed. |
+| G6 3-way fork + compare | PASS (runtime) | Forked at cp-0002 into Max, Pro and GigaChat-2; `compare` ranked them: Max passed in 4 steps; the other two failed acceptance with no files written. |
+| G7 provider error mid-run | PASS | A broken credential failed the run with the auth error logged and the checkpoint kept; `switch` to Pro and `resume` continued. A 600 s provider stall in the same run failed the step and `resume` finished the task. |
+
+Every capsule passed `verify` afterwards. The run found and fixed three things in the runtime: LiteLLM's GigaChat login skipped certificate checks (now verified against the pinned Russian Trusted Root CA), GigaChat-2-Max and -Pro return file text with escaped newlines (now decoded, GigaChat only), and model calls had no timeout of their own (now 300 s, `CAPSORYN_MODEL_TIMEOUT`).
+
 ## Not done yet
 
 | Item | Why |
 |---|---|
-| G real providers (Anthropic, OpenAI, Gemini, DeepSeek) | Needs API keys. Everything else ran on the scripted model. |
+| G on Anthropic, OpenAI, Gemini or DeepSeek; switching across providers | Needs those API keys. GigaChat results are above. |
 | L demo with real models | Dry run passes (`scripts/demo.sh`, 105 s); the recording needs keys. |
 | K7 release tag, M launch | At launch. |

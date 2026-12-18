@@ -96,6 +96,27 @@ def events(name: str) -> list[dict]:
     return [json.loads(x) for x in p.read_text().splitlines() if x]
 
 
+def run_phase(name: str, budget: int, sandbox: str, retries: int) -> int:
+    """Run up to `budget` model steps. If the provider fails (timeout, 429, 5xx), resume from the
+    last checkpoint, at most `retries` times, within the same step budget. Returns resumes used."""
+    start = len(events(name))
+    for attempt in range(retries + 1):
+        new = events(name)[start:]
+        left = budget - sum(1 for e in new if e["type"] == "model_call")
+        if left <= 0:
+            return attempt - 1
+        before = len(events(name))
+        cap("resume" if attempt else "run", name, "-q", "--sandbox", sandbox, "--max-steps", str(left))
+        if not stopped_by_provider(events(name)[before:]) or attempt == retries:
+            return attempt
+        time.sleep(min(60, 10 * 2**attempt))
+    return retries
+
+
+def stopped_by_provider(ev: list[dict]) -> bool:
+    return any(e["type"] == "error" and e["data"].get("where") == "model" for e in ev)
+
+
 def one_run(
     task: dict,
     cond: str,
@@ -106,6 +127,7 @@ def one_run(
     sandbox: str,
     work: Path,
     run_tag: str,
+    retries: int,
 ) -> dict:
     name = f"sw-{run_tag}-{task['id']}-{cond.replace('>', 'to').lower()}"
     seed, tj = prepare(task, work)
@@ -116,15 +138,15 @@ def one_run(
     if r.returncode:
         return {"task": task["id"], "condition": cond, "error": r.stderr.strip()[-300:]}
     if cond == "A>B":
-        cap("run", name, "-q", "--sandbox", sandbox, "--max-steps", str(switch_after))
+        resumes = run_phase(name, switch_after, sandbox, retries)
         second = model_id(b, task, work, "b")
         r = cap("switch", name, "--model", second)
         if r.returncode:
             err = r.stderr.strip()[-300:]
         else:
-            cap("resume", name, "-q", "--sandbox", sandbox, "--max-steps", str(max_steps - switch_after))
+            resumes += run_phase(name, max_steps - switch_after, sandbox, retries)
     else:
-        cap("run", name, "-q", "--sandbox", sandbox, "--max-steps", str(max_steps))
+        resumes = run_phase(name, max_steps, sandbox, retries)
     ev = events(name)
     calls = [e["data"] for e in ev if e["type"] == "model_call"]
     acc = [e["data"] for e in ev if e["type"] == "acceptance"]
@@ -145,6 +167,10 @@ def one_run(
         "cost_usd": round(sum(c["cost_usd"] for c in calls), 6),
         "compactions": sum(1 for e in ev if e["type"] == "compact"),
         "wall_s": round(time.time() - t0, 1),
+        "provider_resumes": resumes,
+        "ended_on_provider_error": stopped_by_provider(
+            ev[max((i for i, e in enumerate(ev) if e["type"] == "run_started"), default=0) :]
+        ),
         "error": err or next((e["data"]["message"][:300] for e in ev if e["type"] == "error"), ""),
         "capsule": name,
     }
@@ -192,6 +218,14 @@ def summary(rows: list[dict], args: argparse.Namespace) -> str:
                 "-" if r is None else ("pass" if r.get("passed") else "fail") + f" ({r.get('steps', 0)})"
             )
         lines.append(f"| {t} | " + " | ".join(cells) + " |")
+    resumed = sum(r.get("provider_resumes", 0) for r in rows)
+    ended = sum(bool(r.get("ended_on_provider_error")) for r in rows)
+    lines += [
+        "",
+        f"Provider errors (timeouts, 429s, 5xx): {resumed} resumes from a checkpoint (at most "
+        f"{args.provider_retries} per phase, same step budget); {ended} runs still ended on a provider "
+        "error and count as failed.",
+    ]
     lines += ["", "Numbers in brackets are model steps. Raw data: `results.jsonl`."]
     return "\n".join(lines) + "\n"
 
@@ -205,6 +239,7 @@ def main() -> int:
     ap.add_argument("--sandbox", default="docker", choices=["docker", "e2b", "unsafe-local"])
     ap.add_argument("--tasks", default="all", help="comma-separated task ids")
     ap.add_argument("--conditions", default="A,B,A>B")
+    ap.add_argument("--provider-retries", type=int, default=3, help="resumes after a provider error")
     ap.add_argument("--out", default="bench-results/switch")
     args = ap.parse_args()
 
@@ -230,6 +265,7 @@ def main() -> int:
                     args.sandbox,
                     work,
                     run_tag,
+                    args.provider_retries,
                 )
                 rows.append(row)
                 f.write(json.dumps(row) + "\n")
