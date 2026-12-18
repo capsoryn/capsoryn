@@ -42,6 +42,7 @@ class ModelError(Exception):
 
 
 DEFAULT_CONTEXT = 128_000
+DEFAULT_MODEL_TIMEOUT_S = 300  # a hung provider call fails the step instead of stalling the run
 
 
 class Model(Protocol):
@@ -196,6 +197,23 @@ def secure_gigachat_login(ca: str) -> None:
     authenticator._get_http_client = lambda: get_httpx_client(params={"ssl_verify": ca})
 
 
+def unescape_gigachat_args(args: dict[str, Any]) -> dict[str, Any]:
+    """GigaChat-2-Max and -Pro often return multi-line strings escaped once too often: no real
+    newlines, literal backslash-n instead, so a written file is one broken line. Decode such
+    strings. Strings that already contain a newline, or no backslash-n, are left alone."""
+
+    def fix(v: Any) -> Any:
+        if not isinstance(v, str) or "\n" in v or "\\n" not in v:
+            return v
+        try:
+            out = json.loads(f'"{v}"')
+            return out if isinstance(out, str) else v
+        except json.JSONDecodeError:
+            return v.replace("\\n", "\n").replace("\\t", "\t")
+
+    return {k: fix(v) for k, v in args.items()}
+
+
 class LiteLLMModel:
     def __init__(self, name: str):
         self.name = name
@@ -223,6 +241,7 @@ class LiteLLMModel:
                 messages=to_openai_messages(transcript),
                 tools=to_openai_tools(tools),
                 tool_choice="auto",
+                timeout=float(os.environ.get("CAPSORYN_MODEL_TIMEOUT") or DEFAULT_MODEL_TIMEOUT_S),
                 **extra,
             )
         except Exception as e:  # provider errors vary widely; normalise them
@@ -238,6 +257,8 @@ class LiteLLMModel:
                 args = {"_raw": c.function.arguments}
             if not isinstance(args, dict):
                 args = {"_value": args}
+            if is_gigachat(self.name):
+                args = unescape_gigachat_args(args)
             calls.append(ToolCall(id=c.id or f"call_{i}", name=c.function.name, arguments=args))
         usage = getattr(resp, "usage", None)
         try:

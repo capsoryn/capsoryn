@@ -150,6 +150,13 @@ def one_run(
     }
 
 
+def cost_cell(rs: list[dict], args: argparse.Namespace) -> str:
+    total = sum(r.get("cost_usd", 0) for r in rs)
+    if total == 0 and "reference" not in (args.model_a, args.model_b):
+        return "not priced"  # LiteLLM has no price for the model (e.g. GigaChat): $0 would mislead
+    return f"${total:.4f}"
+
+
 def summary(rows: list[dict], args: argparse.Namespace) -> str:
     lines = [
         "# Model-switch bench",
@@ -174,7 +181,7 @@ def summary(rows: list[dict], args: argparse.Namespace) -> str:
         lines.append(
             f"| {cond} | {sum(r.get('passed', False) for r in rs)}/{len(rs)} | {steps[len(steps) // 2]} | "
             f"{sum(r.get('input_tokens', 0) + r.get('output_tokens', 0) for r in rs):,} | "
-            f"${sum(r.get('cost_usd', 0) for r in rs):.4f} |"
+            f"{cost_cell(rs, args)} |"
         )
     lines += ["", "| Task | A | B | A>B |", "|---|---|---|---|"]
     for t in dict.fromkeys(r["task"] for r in rows):

@@ -86,3 +86,14 @@ def test_chat_call_verifies(no_giga_env, monkeypatch):
     with pytest.raises(ModelError):
         gateway.LiteLLMModel("gpt-5-mini").complete([], [])
     assert "ssl_verify" not in calls[1]  # other providers keep LiteLLM's defaults
+    assert calls[1]["timeout"] == gateway.DEFAULT_MODEL_TIMEOUT_S
+
+
+def test_unescape_gigachat_args():
+    fix = gateway.unescape_gigachat_args
+    assert fix({"content": "def add(a, b):\\n    return a + b\\n", "path": "calc.py"}) == {
+        "content": "def add(a, b):\n    return a + b\n", "path": "calc.py"}
+    assert fix({"content": 'print(\\"hi\\")\\n\\tx'})["content"] == 'print("hi")\n\tx'
+    assert fix({"content": 'say "hi"\\nbye'})["content"] == 'say "hi"\nbye'  # not valid JSON: plain fallback
+    real = {"content": 'line one\nprint("a\\nb")\n', "n": 3}
+    assert fix(real) == real  # already multi-line, or not a string: untouched
