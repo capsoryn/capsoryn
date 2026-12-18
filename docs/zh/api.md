@@ -109,7 +109,7 @@ print("record intact:", call("/py-demo/verify")["ok"])
 
 `GET /api/meta` 返回版本和网络。服务运行时，`http://127.0.0.1:7777/docs` 会列出每个调用及其字段，并可以直接试用。
 
-API 不能发布凭证，因为那需要你的签名密钥。请使用 [`capsoryn anchor`](../chain.md)（英文）。
+API 不能发布凭证，因为那需要你的签名密钥。请使用 [`capsoryn anchor`](chain.md)。
 
 ## 实时跟踪
 
@@ -140,4 +140,4 @@ curl -s 'http://127.0.0.1:7777/api/capsules/api-demo/stream?follow=false'
 
 API 没有登录：谁能连上它，谁就能用你的模型密钥运行智能体。它只监听 `127.0.0.1`，并拒绝不是发给这台电脑的请求，所以你浏览的网页无法使用它。请保持这样。要从另一台机器使用，请走 SSH 隧道，不要更改 `--host`。如果必须用另一个名称打开它，用 `--allow-host` 加上那个名称。
 
-[app.capsoryn.xyz](https://app.capsoryn.xyz/?lang=zh) 是给人在浏览器里用的。它目前没有 API 密钥，所以程序应当使用自己电脑上的 API。托管模式的保护措施见[安全模型](../security.md)（英文）。
+[app.capsoryn.xyz](https://app.capsoryn.xyz/?lang=zh) 是给人在浏览器里用的。它目前没有 API 密钥，所以程序应当使用自己电脑上的 API。托管模式的保护措施见[安全模型](security.md)。

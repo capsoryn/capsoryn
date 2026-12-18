@@ -1,6 +1,6 @@
 # Capsoryn docs
 
-中文：[快速上手](zh/quickstart.md)、[API](zh/api.md)、[真实的限制](zh/limits.md)
+中文：[快速上手](zh/quickstart.md)、[API](zh/api.md)、[工作原理](zh/architecture.md)、[真实的限制](zh/limits.md)、[安全模型](zh/security.md)、[链上凭证](zh/chain.md)、[性能测试](zh/bench.md)、[完整检查报告](zh/smoke.md)、[七步演示](zh/demo.md)
 
 | Page | Read it to |
 |---|---|
