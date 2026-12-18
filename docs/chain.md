@@ -13,7 +13,7 @@ event Anchored(bytes32 indexed capsuleId, bytes32 indexed checkpointId, bytes32 
 | Network | Chain id | Address |
 |---|---|---|
 | Robinhood Chain testnet | 46630 | [`0x07b3205dC7f1aC7C7fa8492445d9544B6553c2Cb`](https://explorer.testnet.chain.robinhood.com/address/0x07b3205dC7f1aC7C7fa8492445d9544B6553c2Cb) (source verified) |
-| Robinhood Chain mainnet | 4663 | [`0x2a125dD8bE1FCA55ba5cfAf2BFAc815Afe1D9430`](https://robinhoodchain.blockscout.com/address/0x2a125dD8bE1FCA55ba5cfAf2BFAc815Afe1D9430) (deployed 2026-12-17, block 140707864; on-chain code matches the source build) |
+| Robinhood Chain mainnet | 4663 | [`0x2a125dD8bE1FCA55ba5cfAf2BFAc815Afe1D9430`](https://robinhoodchain.blockscout.com/address/0x2a125dD8bE1FCA55ba5cfAf2BFAc815Afe1D9430) (deployed 2026-12-17, block 140707864; source verified) |
 
 ## Publish a receipt
 
