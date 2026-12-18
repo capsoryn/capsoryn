@@ -97,3 +97,21 @@ def test_unescape_gigachat_args():
     assert fix({"content": 'say "hi"\\nbye'})["content"] == 'say "hi"\nbye'  # not valid JSON: plain fallback
     real = {"content": 'line one\nprint("a\\nb")\n', "n": 3}
     assert fix(real) == real  # already multi-line, or not a string: untouched
+
+
+def test_unwrap_gigachat_file():
+    def fix(content, key="content"):
+        return gateway.unescape_gigachat_args({key: content})[key]
+
+    # the shape recorded from real GigaChat runs, with its stray comma and real newline
+    sent = '"""\\nimport re\\n\\ndef f(t):\\n    return re.sub(r"\\d", "", t)\\n""",\n    '
+    assert fix(sent) == 'import re\n\ndef f(t):\n    return re.sub(r"\\d", "", t)\n'
+    assert fix("'''\\na = 1\\n'''") == "a = 1\n"
+    assert fix('"""\\nprint("a\\\\nb")\\n"""') == 'print("a\\nb")\n'  # an escape inside the code stays one
+    doc = '"""\\ndef f():\\n    """Doc."""\\n    return 1\\n""",\n'
+    assert fix(doc) == 'def f():\n    """Doc."""\n    return 1\n'
+    # real files that look a little like it stay exactly as sent
+    for ok in ('"""Docs."""\nprint("a\\nb")\n', '"""Split on \\n."""\n', '"""\nDocs, \\n too.\n"""\n',
+               '"""\\n"""\nx = 1\n', 'S = """\\na\\n"""\n'):
+        assert fix(ok) == ok
+    assert fix(sent, "command") == sent  # only file contents

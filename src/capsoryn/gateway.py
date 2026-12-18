@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import hashlib
 import json
 import os
 import re
 import time
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -197,13 +199,44 @@ def secure_gigachat_login(ca: str) -> None:
     authenticator._get_http_client = lambda: get_httpx_client(params={"ssl_verify": ca})
 
 
+# A whole file sent as one Python string literal: """\n...\n""" and often a stray comma after it.
+_WRAPPED_FILE = re.compile(r'''\s*("""|\'\'\')(\\n[^\n]*)\1\s*,?\s*''')
+
+
+def _unwrap_file(v: str) -> str:
+    """Take a file out of the string literal GigaChat put it in. The shape is strict: the text
+    inside starts with a literal backslash-n and has no real newline, so a file that only
+    begins with a docstring never matches."""
+    m = _WRAPPED_FILE.fullmatch(v)
+    if not m:
+        return v
+    quote, body = m.groups()
+    out = None
+    if quote not in body:  # otherwise it would parse as several literals and lose the quotes
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # "\d" in a regex is only a warning
+                out = ast.literal_eval(quote + body + quote)
+            out.encode()  # half an emoji can't be written to a file
+        except (SyntaxError, ValueError):
+            pass
+    if not isinstance(out, str):
+        out = body.replace("\\n", "\n").replace("\\t", "\t")
+    return out.removeprefix("\n")
+
+
 def unescape_gigachat_args(args: dict[str, Any]) -> dict[str, Any]:
     """GigaChat-2-Max and -Pro often return multi-line strings escaped once too often: no real
     newlines, literal backslash-n instead, so a written file is one broken line. Decode such
-    strings. Strings that already contain a newline, or no backslash-n, are left alone."""
+    strings. Strings that already contain a newline, or no backslash-n, are left alone, except
+    file contents wrapped whole in a string literal (see _unwrap_file)."""
 
-    def fix(v: Any) -> Any:
-        if not isinstance(v, str) or "\n" in v or "\\n" not in v:
+    def fix(k: str, v: Any) -> Any:
+        if not isinstance(v, str) or "\\n" not in v:
+            return v
+        if k == "content" and (out := _unwrap_file(v)) != v:
+            return out
+        if "\n" in v:
             return v
         try:
             out = json.loads(f'"{v}"')
@@ -211,7 +244,7 @@ def unescape_gigachat_args(args: dict[str, Any]) -> dict[str, Any]:
         except json.JSONDecodeError:
             return v.replace("\\n", "\n").replace("\\t", "\t")
 
-    return {k: fix(v) for k, v in args.items()}
+    return {k: fix(k, v) for k, v in args.items()}
 
 
 def price_table() -> dict[str, tuple[float, float]]:

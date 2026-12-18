@@ -17,6 +17,7 @@ The first public release. Capsule spec 0.1.
 - If the sandbox itself dies mid-run, the run stops as `paused`, and `resume` redoes the unfinished step in a new sandbox.
 - A run killed after it logged its end no longer runs again on resume (the log decides the status).
 - Budgets per capsule (steps, tokens, USD, wall time) and per run (`CAPSORYN_RUN_MAX_USD`).
+- GigaChat sometimes sends a whole file wrapped in a string literal, which used to leave a file with no working code. The runtime now takes the file out of the wrapper.
 - Context compaction when the transcript outgrows the model's window.
 
 ### Move between models and machines
