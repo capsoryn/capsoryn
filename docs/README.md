@@ -1,5 +1,7 @@
 # Capsoryn docs
 
+中文：[快速上手](zh/quickstart.md)、[API](zh/api.md)、[真实的限制](zh/limits.md)
+
 | Page | Read it to |
 |---|---|
 | [Quickstart](quickstart.md) | Run your first agent in under 5 minutes, with no API key |
