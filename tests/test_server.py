@@ -188,3 +188,35 @@ def test_short_runs_are_never_free():
         assert charge_usd(usd) >= usd and charge_usd(usd) > 0
     assert charge_usd(2e-6) == 2e-6  # exact amounts are not bumped
     assert charge_usd(0) == 0
+
+
+def test_stream_survives_the_capsule_leaving_and_coming_back(capsoryn_home):
+    """A move replaces the folder while the dashboard watches; the same stream must carry on."""
+    import asyncio
+
+    cap = seed_example(capsoryn_home)
+    app = create_app(Config(base_home=capsoryn_home))
+    endpoint = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/capsules/{name}/stream")
+
+    class Open:
+        async def is_disconnected(self):
+            return False
+
+    async def scenario():
+        from capsoryn.capsule import HOME_OVERRIDE
+
+        HOME_OVERRIDE.set(capsoryn_home)
+        body = (await endpoint("web", Open(), after=-1, follow=True, _=None)).body_iterator
+        while "event: status" not in await anext(body):
+            pass
+        away = cap.root.with_name("away")
+        cap.root.rename(away)
+        waiting = asyncio.ensure_future(anext(body))
+        await asyncio.sleep(1.2)  # at least one look while it is gone
+        assert not waiting.done()
+        away.rename(cap.root)
+        cap.events.append("migrate", {"from": "elsewhere"})
+        assert '"migrate"' in await asyncio.wait_for(waiting, 5)
+        await body.aclose()
+
+    asyncio.run(scenario())

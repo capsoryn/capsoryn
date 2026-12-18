@@ -272,12 +272,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             first = True
             while first or (follow and not await request.is_disconnected()):
                 first = False
-                new = [e for e in cap.events.read() if e["seq"] > last]
+                try:
+                    new = [e for e in cap.events.read() if e["seq"] > last]
+                    s = (cap.manifest["status"], is_running(cap))
+                except (OSError, ValueError, CapsuleError):
+                    # moved away or being imported again: keep the stream and look again shortly
+                    new, s = [], status
                 for e in new:
                     last = e["seq"]
                     yield f"event: ev\ndata: {json.dumps(e)}\n\n"
-                s = (cap.manifest["status"], is_running(cap))
-                if s != status:
+                if s is not None and s != status:
                     status = s
                     yield f"event: status\ndata: {json.dumps({'status': s[0], 'running': s[1]})}\n\n"
                 idle = 0 if new else idle + 1

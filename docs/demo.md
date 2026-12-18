@@ -4,20 +4,23 @@
 
 ```bash
 scripts/demo.sh                                    # dry run
-PAUSE=1 \
+DASHBOARD=1 scripts/demo.sh                        # dry run with the web dashboard beside the terminal
+PAUSE=1 DASHBOARD=1 \
 MODEL_A=anthropic/claude-sonnet-5-5 MODEL_B=openai/gpt-5 \
 FORK_MODELS=anthropic/claude-sonnet-5-5,openai/gpt-5,deepseek/deepseek-chat \
 KEYSTORE=~/.foundry/keystores/my-anchor-key \
 scripts/demo.sh                                    # the recording; Enter between steps
 ```
 
+With `DASHBOARD=1` the script builds and starts [capsoryn-web](https://github.com/capsoryn/capsoryn-web) from `../capsoryn-web` (or `CAPSORYN_WEB`), prints the agent's address and waits while you open it. Keep that one page open for the whole demo: the capsule bursts at the `kill -9`, closes on `resume`, changes its cap at the switch, moves between machines and splits at the fork. It uses ports 7777 and 3000 (`API_PORT`, `WEB_PORT`), needs `pnpm` and the server extra (`pip install '.[server]'`), and stops when the demo ends.
+
 | Step | On screen | What it shows |
 |---|---|---|
 | 1 | `capsoryn new demo --task …` | A capsule: a task, a success check, an empty workspace |
 | 2 | `capsoryn run demo` on model A | A checkpoint after every step |
 | 3 | `kill -9` mid-step, `checkpoints`, `resume` | The half-done step is rolled back and redone; nothing else is lost |
-| 4 | `capsoryn switch demo --model <B>` | The same task, files and conversation continue on another provider |
-| 5 | `export`, then `import` + `resume` on machine 2 (a fresh container with hostname `machine-two`), then back | The capsule is one file; any machine can finish the work |
+| 4 | `capsoryn switch demo --model <B>` | The same task, files and conversation continue on another model |
+| 5 | `export`, then `import` + `resume` on machine 2 (a fresh container with hostname `machine-two`), then back under the same name | The capsule is one file; any machine can finish the work |
 | 6 | `fork --from cp-0003 --models a,b,c --run`, `compare`, `promote` | One state, three models in parallel, the best result adopted |
 | 7 | `verify`, one changed number, `verify` fails; `anchor`, `verify --onchain` | Tampering is caught; the root is on Robinhood Chain with an explorer link |
 

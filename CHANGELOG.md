@@ -34,5 +34,5 @@ The first public release. Capsule spec 0.1.
 - Testnet registry: `0x07b3205dC7f1aC7C7fa8492445d9544B6553c2Cb` (chain 46630).
 
 ### Dashboard and API
-- `capsoryn serve`: REST and live event stream for `capsoryn-web`.
+- `capsoryn serve`: REST and live event stream for `capsoryn-web`. The stream carries on when a capsule moves away and comes back.
 - Hosted mode: wallet sign-in (SIWE), one folder per wallet, Docker only, a model allowlist and a daily cap. Credits are off-chain and non-transferable, and charges round up.
