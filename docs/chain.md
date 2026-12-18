@@ -13,7 +13,7 @@ event Anchored(bytes32 indexed capsuleId, bytes32 indexed checkpointId, bytes32 
 | Network | Chain id | Address |
 |---|---|---|
 | Robinhood Chain testnet | 46630 | [`0x07b3205dC7f1aC7C7fa8492445d9544B6553c2Cb`](https://explorer.testnet.chain.robinhood.com/address/0x07b3205dC7f1aC7C7fa8492445d9544B6553c2Cb) (source verified) |
-| Robinhood Chain mainnet | 4663 | not deployed yet |
+| Robinhood Chain mainnet | 4663 | [`0x2a125dD8bE1FCA55ba5cfAf2BFAc815Afe1D9430`](https://robinhoodchain.blockscout.com/address/0x2a125dD8bE1FCA55ba5cfAf2BFAc815Afe1D9430) (deployed 2026-12-17, block 140707864; on-chain code matches the source build) |
 
 ## Publish a receipt
 
@@ -23,7 +23,7 @@ cast wallet new ~/.foundry/keystores my-anchor-key     # once; fund it with a li
 capsoryn anchor demo --network rh-testnet --keystore ~/.foundry/keystores/my-anchor-key
 ```
 
-It anchors the head checkpoint unless you pass `--checkpoint`. It asks for the keystore password; `CAPSORYN_ANCHOR_KEY` (a raw key) works for automation. A receipt used 24,609 gas on testnet (0.00000025 ETH at 0.01 gwei). The transaction is saved in `receipts/anchors.json` and logged as an `anchor` event.
+It anchors the head checkpoint unless you pass `--checkpoint`. It asks for the keystore password; `CAPSORYN_ANCHOR_KEY` (a raw key) works for automation. A receipt uses 24,609 gas: 0.0000005 ETH on mainnet at 0.02 gwei (the [first mainnet receipt](https://robinhoodchain.blockscout.com/tx/0x3ece930983d8590086db2ce37687c91a28627e5f85452826af1dfca18955f5d7)). The transaction is saved in `receipts/anchors.json` and logged as an `anchor` event.
 
 ## Check receipts
 

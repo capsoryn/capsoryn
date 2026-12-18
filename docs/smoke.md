@@ -76,8 +76,8 @@ python scripts/smoke.py --sandbox docker --crash-trials 10 --report smoke.md
 
 | Item | Result | Notes |
 |---|---|---|
-| H5–H8 receipts | PASS | Demo capsule anchored on Robinhood Chain testnet (block 166145034); `verify --onchain` OK. An edited event is caught locally; a recomputed hash chain is caught by the checkpoint roots; a fully consistent forgery passes local checks and fails `--onchain` (exit 1 vs 0). |
-| H9 contract address record | PASS (testnet) | Recorded in [chain.md](chain.md). Mainnet: not deployed yet. |
+| H5–H8 receipts | PASS | Demo capsule anchored on Robinhood Chain testnet (block 166145034) and a capsule on mainnet (block 140710250); `verify --onchain` OK on both. On mainnet too, a fully consistent forgery passes local checks and fails `--onchain`. An edited event is caught locally; a recomputed hash chain is caught by the checkpoint roots; a fully consistent forgery passes local checks and fails `--onchain` (exit 1 vs 0). |
+| H9 contract address record | PASS | Testnet and mainnet addresses recorded in [chain.md](chain.md). |
 | I1–I3 dashboard | PASS | Capsule list matches `capsoryn ls` (34 capsules); live events through the Next.js proxy: median 327 ms, max 500 ms. |
 | I8 no secrets in the web bundle | PASS | `.next/static` scanned. |
 | J security | PASS | Fork bomb, 3 GB allocation, infinite loop and outbound request contained (automated above). A hook planted from inside the sandbox no longer runs on the host (`tests/test_security.py`; see [security model](security.md)). gitleaks clean on all repos. |
@@ -91,5 +91,4 @@ python scripts/smoke.py --sandbox docker --crash-trials 10 --report smoke.md
 |---|---|
 | G real providers (Anthropic, OpenAI, Gemini, DeepSeek) | Needs API keys. Everything else ran on the scripted model. |
 | L demo with real models | Dry run passes (`scripts/demo.sh`, 105 s); the recording needs keys. |
-| H9 mainnet | Needs a mainnet deployer key and ETH. |
 | K7 release tag, M launch | At launch. |

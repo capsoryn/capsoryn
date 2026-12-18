@@ -41,7 +41,7 @@ NETWORKS: dict[str, dict] = {
         "chain_id": 4663,
         "rpc": "https://rpc.mainnet.chain.robinhood.com",
         "explorer": "https://robinhoodchain.blockscout.com",
-        "registry": None,
+        "registry": "0x2a125dD8bE1FCA55ba5cfAf2BFAc815Afe1D9430",
     },
     "local": {"chain_id": 31337, "rpc": "http://127.0.0.1:8545", "explorer": None, "registry": None},
 }

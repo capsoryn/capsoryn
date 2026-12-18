@@ -29,6 +29,7 @@ The first public release. Capsule spec 0.1.
 ### Verify
 - Hash-chained event log with a Merkle root per checkpoint (`capsoryn verify`).
 - On-chain receipts: `capsoryn anchor` publishes a checkpoint's root to `ReceiptRegistry` on Robinhood Chain. `verify --onchain` reads it back and catches even a history rewritten with every hash recomputed.
+- `rh-mainnet` points at the mainnet registry, `0x2a125dD8bE1FCA55ba5cfAf2BFAc815Afe1D9430`.
 - Testnet registry: `0x07b3205dC7f1aC7C7fa8492445d9544B6553c2Cb` (chain 46630).
 
 ### Dashboard and API
