@@ -185,7 +185,6 @@ def test_limits_on_agents_runs_and_sizes(site, fake_runs):
         assert c.post("/api/capsules/a/run", json={}).status_code == 202
         assert until(lambda: not c.get("/api/capsules/a").json()["running"]
                      and c.get("/api/capsules/a").json()["waiting"] is None)
-        time.sleep(0.1)
     assert c.post("/api/capsules/a/run", json={}).status_code == 429
 
 

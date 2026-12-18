@@ -191,6 +191,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # -------------------------------------------------------------- runs
 
     def is_running_locked(cap: Capsule) -> bool:
+        if str(cap.root) in active:  # also just before its process starts, and while it is charged
+            return True
         p = procs.get(str(cap.root))
         return (p is not None and p.poll() is None) or cap.is_locked()
 
