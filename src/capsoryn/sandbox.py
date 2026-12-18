@@ -251,7 +251,7 @@ class UnsafeLocalSandbox:
 
 
 class E2BSandbox:
-    """Runs commands in an E2B cloud sandbox (`pip install 'capsoryn[e2b]'`, E2B_API_KEY).
+    """Runs commands in an E2B cloud sandbox (the `e2b` extra, E2B_API_KEY).
 
     The capsule's workspace on this machine stays the source of truth: before each
     command it is uploaded, and afterwards the remote result is downloaded back, so
@@ -274,7 +274,9 @@ class E2BSandbox:
             try:
                 from e2b import Sandbox as _E2B
             except ImportError as e:
-                raise SandboxError("E2B sandbox needs: pip install 'capsoryn[e2b]'") from e
+                raise SandboxError(
+                    "E2B sandbox needs: pip install 'capsoryn[e2b] @ git+https://github.com/capsoryn/capsoryn'"
+                ) from e
             if not os.environ.get("E2B_API_KEY"):
                 raise SandboxError("E2B sandbox needs E2B_API_KEY in the environment")
             factory = _E2B.create

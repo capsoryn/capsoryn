@@ -434,7 +434,7 @@ def serve(
         from .server import Config
         from .server import serve as run_server
     except ImportError:
-        fail("the server needs: pip install 'capsoryn[server]'")
+        fail("the server needs: pip install 'capsoryn[server] @ git+https://github.com/capsoryn/capsoryn'")
     secret = os.environ.get("CAPSORYN_SESSION_SECRET", "")
     cfg = Config(hosted=hosted, base_home=home(), domain=domain,
                  allowed_models=[m.strip() for m in models.split(",") if m.strip()],

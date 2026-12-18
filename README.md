@@ -80,7 +80,7 @@ Export refuses if anything in the capsule looks like a credential, including fil
 
 ## Sandbox
 
-`e2b` runs commands in an [E2B](https://e2b.dev) cloud sandbox with internet access off. It needs `pip install 'capsoryn[e2b]'` and `E2B_API_KEY`. The workspace is synced up before each command and back down afterwards, so checkpoints and export work the same as with Docker.
+`e2b` runs commands in an [E2B](https://e2b.dev) cloud sandbox with internet access off. It needs `pip install '.[e2b]'` and `E2B_API_KEY`. The workspace is synced up before each command and back down afterwards, so checkpoints and export work the same as with Docker.
 
 `docker` (default) runs one container per run with no network, 1 CPU, 1 GB memory, 256 pids, all capabilities dropped, `no-new-privileges`, and only the workspace mounted. `unsafe-local` runs commands directly on your machine. Use it only for tests.
 
@@ -93,7 +93,7 @@ Network settings can be overridden with `CAPSORYN_RPC_<NET>` and `CAPSORYN_REGIS
 ## Dashboard and API
 
 ```bash
-pip install 'capsoryn[server]'
+pip install '.[server]'
 capsoryn serve          # 127.0.0.1:7777, for capsoryn-web
 ```
 

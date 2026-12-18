@@ -1,6 +1,6 @@
 """Anchor checkpoint event roots on an EVM chain and verify them (capsule-spec §10).
 
-Needs `pip install 'capsoryn[chain]'`. Signing keys never touch the capsule: use an
+Needs the `chain` extra: `pip install '.[chain]'`. Signing keys never touch the capsule: use an
 encrypted Foundry keystore (you type its password) or CAPSORYN_ANCHOR_KEY for local tests.
 """
 
@@ -79,7 +79,9 @@ def _w3(net: dict):
     try:
         from web3 import Web3
     except ImportError as e:
-        raise CapsuleError("anchoring needs: pip install 'capsoryn[chain]'") from e
+        raise CapsuleError(
+            "anchoring needs: pip install 'capsoryn[chain] @ git+https://github.com/capsoryn/capsoryn'"
+        ) from e
     w3 = Web3(Web3.HTTPProvider(net["rpc"], request_kwargs={"timeout": 30}))
     try:
         cid = w3.eth.chain_id
