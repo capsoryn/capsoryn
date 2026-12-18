@@ -136,6 +136,7 @@ def test_runs_at_the_same_time_share_one_allowance(site, fake_runs):
     add(c, "a", "b", "c")
     assert [c.post(f"/api/capsules/{n}/run", json={}).status_code for n in "abc"] == [202] * 3
     assert until(lambda: c.get("/api/capsules/c").json()["notice"])
+    assert until(lambda: len(fake_runs.started) == 2)  # the third can be refused before the second starts
     assert sorted(fake_runs.started) == pytest.approx([0.4, 0.6])
     assert "allowance" in c.get("/api/capsules/c").json()["notice"]
 
