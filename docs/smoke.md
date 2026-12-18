@@ -96,7 +96,7 @@ Section G run on Sber's GigaChat (personal account) with `examples/add-feature`,
 | G3 GigaChat-2, same | FAIL (model) | Said it was done after 3 steps without writing the files; acceptance failed. |
 | G4 local model via Ollama | skipped | Optional item. |
 | G5 mid-task switch Max > Pro | PASS | Max took 2 steps, `switch`, Pro finished in 2 more; acceptance passed. |
-| G6 3-way fork + compare | PASS (runtime) | Forked at cp-0002 into Max, Pro and GigaChat-2; `compare` ranked them: Max passed in 4 steps; the other two failed acceptance with no files written. |
+| G6 3-way fork + compare | PASS (runtime) | Forked at cp-0001, before any work was done, into Max, Pro and GigaChat-2; `compare` ranked them: Max passed in 4 steps; the other two failed acceptance with no files written. |
 | G7 provider error mid-run | PASS | A broken credential failed the run with the auth error logged and the checkpoint kept; `switch` to Pro and `resume` continued. A 600 s provider stall in the same run failed the step and `resume` finished the task. |
 
 Every capsule passed `verify` afterwards. The run found and fixed three things in the runtime: LiteLLM's GigaChat login skipped certificate checks (now verified against the pinned Russian Trusted Root CA), GigaChat-2-Max and -Pro return file text with escaped newlines (now decoded, GigaChat only), and model calls had no timeout of their own (now 300 s, `CAPSORYN_MODEL_TIMEOUT`).
