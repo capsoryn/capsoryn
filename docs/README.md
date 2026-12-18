@@ -3,6 +3,7 @@
 | Page | Read it to |
 |---|---|
 | [Quickstart](quickstart.md) | Run your first agent in under 5 minutes, with no API key |
+| [API](api.md) | Run and follow agents from your own program |
 | [Architecture](architecture.md) | See what a capsule is and what happens during a run |
 | [Honest limits](limits.md) | Know what Capsoryn does **not** do |
 | [Security model](security.md) | Know what the sandbox, the secret scan and hosted mode protect against, and what they don't |

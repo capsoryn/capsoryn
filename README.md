@@ -97,6 +97,8 @@ pip install 'capsoryn[server]'
 capsoryn serve          # 127.0.0.1:7777, for capsoryn-web
 ```
 
+Your own programs can use the same API: see the [API guide](docs/api.md).
+
 Local mode has no sign-in and serves the capsules in `CAPSORYN_HOME`. `--hosted` turns on wallet sign-in (SIWE), one folder per wallet, Docker only, a model allowlist (`--models`), a daily spend cap (`--daily-cap`) and an off-chain, non-transferable credits ledger (`capsoryn credits grant|balance`). Hosted mode on a public address needs `CAPSORYN_SESSION_SECRET`.
 
 Model cost, sandbox seconds and storage are metered per capsule from its event log.

@@ -22,9 +22,10 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import SPEC_VERSION, __version__, checkpoint, ops
@@ -64,6 +65,8 @@ class Config:
     max_waiting_per_user: int = 3
     max_capsules: int = 10
     min_free_gb: float = 3.0
+    # Local mode: names a browser may reach this server by, besides localhost.
+    allowed_hosts: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -136,9 +139,57 @@ def charge_usd(usd: float) -> float:
     return math.ceil(usd * 1e6 - 1e-9) / 1e6
 
 
+class LocalOnly:
+    """Refuse requests that a web page on another site makes through the user's browser.
+
+    Local mode has no sign-in, so being on this computer is the only protection. A browser
+    gives that away: any page can send requests to 127.0.0.1, and one that points its own
+    domain name there (DNS rebinding) can read the answers too. Those requests still carry
+    the page's name in Host or Origin. The dashboard passes on the name it was opened under
+    in X-Forwarded-Host. Plain ASGI, so event streams aren't buffered.
+    """
+
+    NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+    def __init__(self, app: Any, names: list[str]) -> None:
+        self.app = app
+        self.names = self.NAMES | {n.lower() for n in names}
+
+    def _known(self, value: str) -> bool:
+        try:
+            return (urlsplit(value).hostname or "") in self.names
+        except ValueError:
+            return False
+
+    def allows(self, headers: list[tuple[bytes, bytes]]) -> bool:
+        hosts = 0
+        for key, raw in headers:
+            value = raw.decode("latin-1").strip()
+            if key in (b"host", b"x-forwarded-host"):
+                hosts += key == b"host"
+                if not all(self._known(f"//{v.strip()}") for v in value.split(",")):
+                    return False
+            elif key == b"origin" and not self._known(value):
+                return False
+        return hosts > 0
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] in ("http", "websocket") and not self.allows(scope["headers"]):
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            res = JSONResponse({"detail": "this server only answers on localhost; to use another "
+                                "name, start it with --allow-host NAME"}, 403)
+            await res(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or Config()
     app = FastAPI(title="Capsoryn", version=__version__)
+    if not cfg.hosted:
+        app.add_middleware(LocalOnly, names=cfg.allowed_hosts)
     ledger = Ledger(cfg.base_home / "ledger.db") if cfg.hosted else None
     procs: dict[str, subprocess.Popen] = {}
     procs_lock = threading.Lock()

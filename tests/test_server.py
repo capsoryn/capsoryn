@@ -26,7 +26,7 @@ def wait_idle(c, name, timeout=60):
 
 @pytest.fixture
 def local(capsoryn_home):
-    return TestClient(create_app(Config(base_home=capsoryn_home)))
+    return TestClient(create_app(Config(base_home=capsoryn_home)), base_url="http://127.0.0.1:7777")
 
 
 def seed_example(home, name="web"):
@@ -80,6 +80,46 @@ def test_local_rejects_bad_input(local, capsoryn_home):
     assert local.post("/api/capsules/web/restore", json={"checkpoint": "cp-9999"}).status_code == 400
     assert local.post("/api/capsules", json={"name": "Bad Name", "goal": "x"}).status_code == 400
     assert local.post("/api/capsules", json={"name": "fresh", "goal": "x"}).status_code == 201
+
+
+@pytest.mark.parametrize("headers", [
+    {"Host": "evil.example"},  # DNS rebinding straight at the API
+    {"Host": "evil.example:7777"},
+    {"Host": "localhost.evil.example"},
+    {"Host": "127.0.0.1@evil.example"},
+    {"Host": ""},
+    {"X-Forwarded-Host": "evil.example:3000"},  # the same through the dashboard
+    {"X-Forwarded-Host": "localhost, evil.example"},
+    {"Origin": "https://evil.example"},  # a page on another site
+    {"Origin": "null"},
+])
+def test_local_refuses_other_sites(local, capsoryn_home, headers):
+    seed_example(capsoryn_home)
+    for r in (local.get("/api/capsules", headers=headers),
+              local.post("/api/capsules/web/run", json={"sandbox": "unsafe-local"}, headers=headers),
+              local.post("/api/capsules/web/pause", headers=headers),
+              local.request("DELETE", "/api/capsules/web", headers=headers)):
+        assert r.status_code == 403 and "only answers on localhost" in r.json()["detail"]
+    d = local.get("/api/capsules/web").json()
+    assert d["status"] == "created" and not d["running"]
+
+
+@pytest.mark.parametrize("headers", [
+    {"Host": "localhost:7777"},
+    {"Host": "LOCALHOST"},
+    {"Host": "[::1]:7777"},
+    {"X-Forwarded-Host": "localhost:3000", "Origin": "http://localhost:3000"},
+    {"X-Forwarded-Host": "127.0.0.1:3000", "Origin": "http://127.0.0.1:3000"},
+])
+def test_local_answers_this_computer(local, headers):
+    assert local.get("/api/capsules", headers=headers).status_code == 200
+
+
+def test_local_allow_host(capsoryn_home):
+    c = TestClient(create_app(Config(base_home=capsoryn_home, allowed_hosts=["Studio.lan"])),
+                   base_url="http://studio.lan:7777")
+    assert c.get("/api/capsules").status_code == 200
+    assert c.get("/api/capsules", headers={"Origin": "http://evil.example"}).status_code == 403
 
 
 # --------------------------------------------------------------------------- hosted

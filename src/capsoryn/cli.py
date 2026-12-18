@@ -415,6 +415,8 @@ def inspect(path: Path) -> None:
 def serve(
     host: Annotated[str, typer.Option(help="Bind address.")] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Port.")] = 7777,
+    allow_host: Annotated[list[str] | None, typer.Option(
+        help="Local: another name or address the dashboard or API is opened under. Repeatable.")] = None,
     hosted: Annotated[bool, typer.Option("--hosted", help="Multi-user: sign-in, queue and limits.")] = False,
     domain: Annotated[str, typer.Option(help="Hosted: the site's domain for sign-in.")] = "localhost:3000",
     models: Annotated[str, typer.Option(help="Hosted: comma-separated models users may pick.")] = "",
@@ -438,7 +440,7 @@ def serve(
                  allowed_models=[m.strip() for m in models.split(",") if m.strip()],
                  daily_cap_usd=daily_cap, cookie_secure=hosted and not domain.startswith("localhost"),
                  daily_allowance_usd=allowance, max_run_usd=run_cap, runs_per_day=runs_per_day,
-                 max_concurrent=concurrent, privy_app_id=privy_app_id)
+                 max_concurrent=concurrent, privy_app_id=privy_app_id, allowed_hosts=allow_host or [])
     if secret:
         cfg.secret = secret.encode()
     if hosted and host not in ("127.0.0.1", "localhost") and not secret:

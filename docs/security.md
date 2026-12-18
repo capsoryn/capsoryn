@@ -39,6 +39,10 @@ Code in the sandbox can change any file in `workspace/` at any time, including f
 
 An import checks every file's hash, the spec version and the event log, then replaces the repository's git config with a minimal one and removes hooks, attribute files and object alternates. Running the imported capsule runs its agent's commands, so run it in a sandbox, never `unsafe-local`.
 
+## Local mode
+
+`capsoryn serve` has no sign-in: whoever can reach it can run agents and commands on your computer. It listens on `127.0.0.1` and refuses any request whose `Host`, `X-Forwarded-Host` or `Origin` names anything but localhost, so a web page open in your browser can't use it. `--allow-host NAME` adds a name; only add one that you control. It does not protect you from other programs or people on the same computer.
+
 ## Hosted mode
 
 `capsoryn serve --hosted` adds:
