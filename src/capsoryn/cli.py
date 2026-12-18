@@ -25,6 +25,7 @@ ENV_KEYS = {
     "openai": "OPENAI_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
+    "gigachat": "GIGACHAT_CREDENTIALS",
     "e2b sandbox": "E2B_API_KEY",
 }
 

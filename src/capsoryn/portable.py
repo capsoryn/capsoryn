@@ -25,7 +25,7 @@ from .canonical import canonical_json, now, sha256_hex
 from .capsule import Capsule, CapsuleError, _migrate_legacy, capsules_dir, git, git_dir, secure_git_dir
 
 SKIP = {".lock", ".pause"}
-KEY_ENV_HINTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+KEY_ENV_HINTS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
 SECRET_PATTERNS = [
     ("anthropic key", re.compile(rb"sk-ant-[A-Za-z0-9_\-]{20,}")),
     ("openai-style key", re.compile(rb"sk-(?:proj-)?[A-Za-z0-9_\-]{20,}")),

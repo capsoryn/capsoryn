@@ -70,7 +70,7 @@ export OPENAI_API_KEY=...
 capsoryn switch real --model openai/gpt-5 && capsoryn resume real
 ```
 
-Any model that [LiteLLM](https://docs.litellm.ai/docs/providers) supports works. Capsules live in `~/.capsoryn` (set `CAPSORYN_HOME` to change it).
+Any model that [LiteLLM](https://docs.litellm.ai/docs/providers) supports works. For GigaChat (`gigachat/GigaChat-2-Max` and others), set `GIGACHAT_CREDENTIALS` to your authorization key and `GIGACHAT_SCOPE` to your account's scope; LiteLLM reports GigaChat calls as costing $0, so USD budgets don't limit them and the step budget does. Capsules live in `~/.capsoryn` (set `CAPSORYN_HOME` to change it).
 
 ## See it in a browser
 

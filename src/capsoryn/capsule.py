@@ -315,20 +315,24 @@ class Capsule:
 PROVIDER_PREFIXES = {
     "anthropic": "anthropic", "claude": "anthropic",
     "openai": "openai", "gpt": "openai", "o1": "openai", "o3": "openai", "o4": "openai",
-    "gemini": "gemini", "deepseek": "deepseek", "ollama": "ollama",
+    "gemini": "gemini", "deepseek": "deepseek", "ollama": "ollama", "gigachat": "gigachat",
 }
 
 
 PROVIDER_ENV = {
     "anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY",
     "gemini": "GEMINI_API_KEY", "deepseek": "DEEPSEEK_API_KEY",
+    "gigachat": "GIGACHAT_CREDENTIALS",
 }
+# Other variables that satisfy a provider instead of the one above.
+PROVIDER_ENV_ALT = {"gigachat": ("GIGACHAT_API_KEY", "GIGACHAT_ACCESS_TOKEN")}
 
 
 def missing_keys(model: str) -> list[str]:
     """Environment variables a model needs that aren't set here (names only, never values)."""
     return [PROVIDER_ENV[p] for p in credentials_for(model)
-            if p in PROVIDER_ENV and not os.environ.get(PROVIDER_ENV[p])]
+            if p in PROVIDER_ENV and not any(
+                os.environ.get(v) for v in (PROVIDER_ENV[p], *PROVIDER_ENV_ALT.get(p, ())))]
 
 
 def credentials_for(model: str) -> list[str]:

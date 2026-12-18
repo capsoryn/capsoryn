@@ -6,6 +6,7 @@ The first public release. Capsule spec 0.1.
 
 ### Security
 - The workspace's git repository lives in `workspace.git/`, outside the folder the sandbox can see, and every git command the runtime runs disables hooks, `fsmonitor`, signing, user/system config and network protocols. Earlier builds kept it at `workspace/.git`, where code in the sandbox could plant a hook that ran on the host at the next checkpoint. Old capsules are moved and cleaned automatically; imports always reset the repository's config.
+- GigaChat logins and calls verify TLS against the pinned Russian Trusted Root CA, instead of LiteLLM's unverified login. `GIGACHAT_CREDENTIALS` and HTTP basic-auth strings are scrubbed like other keys.
 - `read_file` and `write_file` open paths component by component without following symlinks, so a symlink swapped in from the sandbox can't send them outside the workspace.
 
 ### Run

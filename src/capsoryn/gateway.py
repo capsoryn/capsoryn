@@ -6,7 +6,11 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -149,6 +153,49 @@ def to_openai_tools(tools: list[dict]) -> list[dict]:
     ]
 
 
+# GigaChat (Sber) serves certificates from the Russian Trusted Root CA, which public trust
+# stores don't include. LiteLLM's GigaChat login turns certificate checks off; we turn them
+# back on, trusting this root for GigaChat calls only. The file ships in the package and
+# its SHA-256 (DER) is pinned here. CAPSORYN_GIGACHAT_CA may point at another PEM bundle.
+GIGACHAT_ROOT_SHA256 = "d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31"
+GIGACHAT_ROOT = Path(__file__).parent / "certs" / "russian_trusted_root_ca.pem"
+
+
+def is_gigachat(model_id: str) -> bool:
+    return model_id.lower().startswith("gigachat/")
+
+
+def gigachat_ca() -> str:
+    """Path of the CA bundle GigaChat calls verify against."""
+    override = os.environ.get("CAPSORYN_GIGACHAT_CA")
+    if override:
+        if not Path(override).is_file():
+            raise ModelError(f"CAPSORYN_GIGACHAT_CA is not a file: {override}")
+        return override
+    pem = GIGACHAT_ROOT.read_text()
+    m = re.search(r"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", pem, re.S)
+    der = base64.b64decode("".join(m.group(1).split())) if m else b""
+    if hashlib.sha256(der).hexdigest() != GIGACHAT_ROOT_SHA256:
+        raise ModelError(f"{GIGACHAT_ROOT} does not match the pinned Russian Trusted Root CA")
+    return str(GIGACHAT_ROOT)
+
+
+def secure_gigachat_login(ca: str) -> None:
+    """Make LiteLLM's GigaChat token request verify certificates against `ca`.
+
+    The token request carries the long-lived authorization key, so if this LiteLLM
+    version doesn't have the hook we patch, refuse rather than send it unverified.
+    """
+    try:
+        from litellm.llms.custom_httpx.http_handler import get_httpx_client
+        from litellm.llms.gigachat import authenticator
+    except ImportError as e:
+        raise ModelError(f"this LiteLLM has no GigaChat support: {e}") from e
+    if not callable(getattr(authenticator, "_get_http_client", None)):
+        raise ModelError("unknown LiteLLM GigaChat login code: refusing to send credentials unverified")
+    authenticator._get_http_client = lambda: get_httpx_client(params={"ssl_verify": ca})
+
+
 class LiteLLMModel:
     def __init__(self, name: str):
         self.name = name
@@ -165,6 +212,10 @@ class LiteLLMModel:
         import litellm  # heavy import; only when a real model is used
 
         litellm.suppress_debug_info = True
+        extra: dict[str, Any] = {}
+        if is_gigachat(self.name):
+            extra["ssl_verify"] = gigachat_ca()
+            secure_gigachat_login(extra["ssl_verify"])
         t0 = time.monotonic()
         try:
             resp = litellm.completion(
@@ -172,6 +223,7 @@ class LiteLLMModel:
                 messages=to_openai_messages(transcript),
                 tools=to_openai_tools(tools),
                 tool_choice="auto",
+                **extra,
             )
         except Exception as e:  # provider errors vary widely; normalise them
             raise ModelError(f"{type(e).__name__}: {e}") from e

@@ -28,6 +28,8 @@ Code in the sandbox can change any file in `workspace/` at any time, including f
 - API keys come from environment variables. They are never passed into the sandbox and never written to a capsule; the manifest lists only provider names.
 - Errors are scrubbed of key-shaped strings and of the values of key variables before they are logged.
 - `export` refuses if any file, or any object in the workspace's git history, looks like a credential or contains the value of a key variable. There is no flag to override this.
+- Variables whose names contain KEY, TOKEN, SECRET, PASSWORD or CREDENTIAL count as key variables.
+- GigaChat calls verify Sber's certificate against the Russian Trusted Root CA, which ships with the runtime and whose fingerprint is pinned in the code. LiteLLM's own GigaChat login skips that check; the runtime turns it back on, and refuses to log in if it can't. Other providers use the normal system trust store.
 - The anchoring key comes from an encrypted Foundry keystore (you type the password) or `CAPSORYN_ANCHOR_KEY`. It never touches a capsule.
 
 ## Importing a capsule from someone else
