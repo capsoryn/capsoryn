@@ -11,6 +11,8 @@ import os
 import secrets
 import shutil
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -31,6 +33,10 @@ class SandboxLost(SandboxError):
     """
 
 
+class WorkspaceFull(SandboxError):
+    """The capsule grew past its storage limit, so its sandbox was stopped."""
+
+
 @dataclass
 class ExecResult:
     exit_code: int
@@ -43,6 +49,67 @@ def _clip(s: str) -> str:
         return s
     half = MAX_OUTPUT // 2
     return s[:half] + f"\n... [{len(s) - MAX_OUTPUT} chars truncated] ...\n" + s[-half:]
+
+
+def run_capped(cmd: list[str], timeout_s: float) -> tuple[int, str]:
+    """Run `cmd`, keeping only the first and last part of its output.
+
+    The output comes from code we don't trust, so it is never held in full: a command that
+    prints gigabytes costs this process a few kilobytes. Raises subprocess.TimeoutExpired.
+    """
+    half = MAX_OUTPUT // 2
+    head, tail, total = bytearray(), bytearray(), 0
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def read() -> None:
+        nonlocal total
+        assert p.stdout is not None
+        while chunk := p.stdout.read1(65536):
+            total += len(chunk)
+            room = half - len(head)
+            if room > 0:
+                head.extend(chunk[:room])
+                chunk = chunk[room:]
+            tail.extend(chunk)
+            del tail[:-half]
+
+    t = threading.Thread(target=read, daemon=True)
+    t.start()
+    try:
+        p.wait(timeout_s)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        raise
+    finally:
+        t.join(5)
+    if total <= len(head) + len(tail):
+        return p.returncode, bytes(head + tail).decode("utf-8", "replace")
+    cut = total - len(head) - len(tail)
+    return p.returncode, (head.decode("utf-8", "replace") + f"\n... [{cut} bytes truncated] ...\n"
+                          + tail.decode("utf-8", "replace"))
+
+
+def tree_exceeds(root: Path, max_bytes: int, max_files: int) -> bool:
+    """True once `root` holds more than either limit. Stops counting there; never follows symlinks."""
+    size = files = 0
+    stack = [str(root)]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    files += 1
+                    try:
+                        size += e.stat(follow_symlinks=False).st_size
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                    except OSError:
+                        continue
+                    if size > max_bytes or files > max_files:
+                        return True
+        except OSError:
+            continue
+    return False
 
 
 class Sandbox(Protocol):
@@ -67,7 +134,14 @@ class DockerSandbox:
             raise SandboxError("network allowlists are not implemented yet; use network 'none'")
         self.workspace = workspace.resolve()
         self.image = image
-        self.memory, self.cpus, self.pids = memory, cpus, pids
+        self.memory = os.environ.get("CAPSORYN_SANDBOX_MEMORY") or memory
+        self.cpus, self.pids = cpus, pids
+        # e.g. "runsc" (gVisor), for code from people you don't know
+        self.runtime = os.environ.get("CAPSORYN_DOCKER_RUNTIME") or ""
+        self.max_mb = int(os.environ.get("CAPSORYN_CAPSULE_MAX_MB") or 0)
+        self.max_files = int(os.environ.get("CAPSORYN_CAPSULE_MAX_FILES") or 20_000)
+        self.full = False
+        self._stopped = threading.Event()
         self.name = f"capsoryn-{label or 'run'}-{secrets.token_hex(4)}"
         self.capsule_id = capsule_id
         self.started = False
@@ -88,7 +162,10 @@ class DockerSandbox:
             "docker", "run", "-d", "--rm", "--name", self.name,
             "--label", f"{LABEL}={self.capsule_id}",
             "--network", "none",
-            "--memory", self.memory, "--cpus", self.cpus, "--pids-limit", str(self.pids),
+            *(["--runtime", self.runtime] if self.runtime else []),
+            "--read-only",  # only /workspace and /tmp are writable
+            "--memory", self.memory, "--memory-swap", self.memory, "--cpus", self.cpus,
+            "--pids-limit", str(self.pids),
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--tmpfs", "/tmp:rw,size=256m",
@@ -101,6 +178,21 @@ class DockerSandbox:
         if r.returncode != 0:
             raise SandboxError(f"could not start sandbox: {r.stderr.strip()}")
         self.started = True
+        if self.max_mb:
+            threading.Thread(target=self._watch_size, daemon=True).start()
+
+    def _watch_size(self) -> None:
+        """Stop the container when the capsule (files and their history) outgrows its limit."""
+        while not self._stopped.wait(1.0):
+            if tree_exceeds(self.workspace.parent, self.max_mb * 1_000_000, self.max_files):
+                self.full = True
+                subprocess.run(["docker", "kill", self.name], capture_output=True)
+                return
+
+    def check_size(self) -> None:
+        if self.full:
+            raise WorkspaceFull(f"the agent's files passed the limit of {self.max_mb} MB or "
+                                f"{self.max_files} files")
 
     def exec(self, command: str, timeout_s: float = 120) -> ExecResult:
         if not self.started:
@@ -110,15 +202,18 @@ class DockerSandbox:
         # is a backstop in case docker exec hangs.
         cmd = ["docker", "exec", self.name, "timeout", "-s", "KILL", str(t), "sh", "-c", command]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=t + 15)
+            code, out = run_capped(cmd, t + 15)
         except subprocess.TimeoutExpired:
+            self.check_size()
             return ExecResult(124, f"[timed out after {t}s]", timed_out=True)
-        out = _clip((r.stdout or "") + (r.stderr or ""))
-        if r.returncode != 0 and not self.alive():
-            raise SandboxLost(f"sandbox container {self.name} stopped unexpectedly (exit {r.returncode})")
-        if r.returncode == 137:
+        self.check_size()
+        if code != 0 and not self.alive():
+            time.sleep(0.1)
+            self.check_size()
+            raise SandboxLost(f"sandbox container {self.name} stopped unexpectedly (exit {code})")
+        if code == 137:
             return ExecResult(124, out + f"\n[killed: timeout {t}s or out of memory]", True)
-        return ExecResult(r.returncode, out)
+        return ExecResult(code, out)
 
     def alive(self) -> bool:
         r = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", self.name],
@@ -126,6 +221,7 @@ class DockerSandbox:
         return r.returncode == 0 and r.stdout.strip() == "true"
 
     def stop(self) -> None:
+        self._stopped.set()
         if self.started:
             subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
             self.started = False

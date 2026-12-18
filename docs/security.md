@@ -7,9 +7,12 @@ Capsoryn runs code that a model writes. The design assumes that code is hostile.
 The default Docker sandbox runs each command with:
 
 - no network (`--network none`), and no allowlist,
-- 1 CPU, 1 GB of memory, 256 processes, a 256 MB `/tmp`,
+- 1 CPU, 1 GB of memory with no swap on top, 256 processes, a 256 MB `/tmp`,
 - all Linux capabilities dropped and `no-new-privileges`,
-- only `workspace/` mounted, and a per-command time limit (120 s by default; commands are killed, not asked to stop).
+- a read-only system: only `workspace/` and `/tmp` can be written, and only `workspace/` is mounted,
+- a per-command time limit (120 s by default; commands are killed, not asked to stop).
+
+The runtime keeps only the first and last 10 KB of a command's output, however much it prints. Set `CAPSORYN_DOCKER_RUNTIME=runsc` to run the sandbox under [gVisor](https://gvisor.dev), and `CAPSORYN_CAPSULE_MAX_MB` to stop a run whose files grow past a limit.
 
 The [smoke run](smoke.md) checks that a fork bomb, a 3 GB allocation, an infinite loop and an outbound request are all contained.
 
@@ -40,14 +43,25 @@ An import checks every file's hash, the spec version and the event log, then rep
 
 `capsoryn serve --hosted` adds:
 
-- Sign-In with Ethereum: single-use nonces, the domain and chain id are checked, sessions are HMAC-signed cookies.
-- One capsule folder per wallet; one wallet can't list, read, run or export another's capsules.
-- Docker only, and models from an allowlist only. Scripted-model ids that name a file (`fake:path`) are refused, since they would read files on the server.
-- A daily spend cap for the whole server and a per-run limit from each wallet's credits. Credits are off-chain and can't be transferred. Charges round up.
+- Sign-in, one of:
+  - Privy (`--privy-app-id`): email or wallet. The server checks Privy's signed token against the app's public keys and needs no Privy secret.
+  - Sign-In with Ethereum: single-use nonces, the domain and chain id are checked.
+- Sessions are HMAC-signed, HTTP-only cookies that last a day.
+- One capsule folder per account; one account can't list, read, run or delete another's capsules.
+- Docker only, and models from the operator's list only. Scripted-model ids that name a file (`fake:path`) are refused, since they would read files on the server. A model with no known price is refused at startup, because spending limits couldn't work; set `CAPSORYN_PRICES` for it.
+- A queue: a few agents run at a time (`--concurrent`, 1 by default) and the rest wait.
+- Daily limits for the whole server (`--daily-cap`), per account (`--allowance`, `--runs-per-day`) and per run (`--run-cap`, 15 minutes). Runs going at the same time share what is left. A model call in progress can pass a limit by the cost of that one call.
+- Each run is recorded before it starts, so a server that dies mid-run still charges for what was used.
+- 100 MB and 5,000 files per capsule, history included, and 10 capsules per account.
+- Credits are off-chain and can't be transferred. Charges round up.
+
+Anyone can make free email addresses and wallets, so sign-in tells you who someone is; it doesn't stop one person using several accounts. The whole-server cap is what bounds the bill.
+
+Run it on a machine, or in a virtual machine, that holds nothing else you care about.
 
 ## Not defended
 
-- **Kernel escapes.** Docker shares the host kernel. For untrusted users at scale, use a VM-based sandbox (E2B, or Docker with gVisor/Kata).
+- **Kernel escapes** with the default Docker runtime, which shares the host kernel. For people you don't know, use gVisor or a VM-based sandbox such as E2B.
 - **Prompt injection.** Files and tool output can steer the model. The sandbox limits what that can do, not whether it happens.
 - **Denial of service** on a hosted server beyond the per-command limits and spend caps.
 - **A dishonest runtime.** The log and receipts show that a record wasn't changed after the fact. They can't show that the runtime that wrote it was honest.

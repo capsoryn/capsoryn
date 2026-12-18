@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import stat
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from typing import Any
 from .sandbox import Sandbox
 
 MAX_READ = 50_000
+DEFAULT_COMMAND_S = 120.0
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -111,7 +113,8 @@ def _open_beneath(workspace: Path, rel: str, flags: int, make_parents: bool = Fa
             os.close(dfd)
             dfd = nfd
         try:
-            return os.open(parts[-1], flags | os.O_NOFOLLOW, 0o644, dir_fd=dfd)
+            # O_NONBLOCK: opening a named pipe would otherwise wait for its other end forever
+            return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=dfd)
         except FileNotFoundError:
             raise ToolError(f"no such file: {rel}") from None
         except OSError as e:
@@ -120,13 +123,24 @@ def _open_beneath(workspace: Path, rel: str, flags: int, make_parents: bool = Fa
         os.close(dfd)
 
 
+def command_timeout(value: Any) -> float:
+    """The model picks a command's time limit; a server can set the most it may ask for."""
+    try:
+        t = float(value or DEFAULT_COMMAND_S)
+    except (TypeError, ValueError):
+        t = DEFAULT_COMMAND_S
+    if not math.isfinite(t) or t <= 0:
+        t = DEFAULT_COMMAND_S
+    return min(t, float(os.environ.get("CAPSORYN_MAX_COMMAND_S") or 3600))
+
+
 def execute(name: str, args: dict[str, Any], workspace: Path, sandbox: Sandbox) -> ToolResult:
     try:
         if name == "run_command":
             cmd = args.get("command")
             if not isinstance(cmd, str) or not cmd.strip():
                 raise ToolError("command must be a non-empty string")
-            r = sandbox.exec(cmd, float(args.get("timeout_s") or 120))
+            r = sandbox.exec(cmd, command_timeout(args.get("timeout_s")))
             return ToolResult(r.exit_code == 0, f"exit code: {r.exit_code}\n{r.output}")
         if name == "read_file":
             rel = str(args.get("path", ""))

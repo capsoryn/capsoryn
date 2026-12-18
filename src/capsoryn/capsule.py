@@ -21,7 +21,7 @@ from .canonical import now
 from .events import EventLog
 from .schema import errors
 
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}\Z")
 DEFAULT_IMAGE = "python:3.12-slim"
 
 # Fixed identity so workspace commit SHAs don't depend on the host (spec §8).

@@ -214,6 +214,32 @@ def unescape_gigachat_args(args: dict[str, Any]) -> dict[str, Any]:
     return {k: fix(v) for k, v in args.items()}
 
 
+def price_table() -> dict[str, tuple[float, float]]:
+    """Prices LiteLLM doesn't know, in USD per million tokens, from CAPSORYN_PRICES:
+    {"provider/model": [input, output]}. They also let USD budgets limit those models."""
+    raw = os.environ.get("CAPSORYN_PRICES")
+    if not raw:
+        return {}
+    try:
+        table = {k: (float(i), float(o)) for k, (i, o) in json.loads(raw).items()}
+    except (ValueError, TypeError, AttributeError) as e:
+        raise ModelError('CAPSORYN_PRICES must look like {"provider/model": [1.5, 6.0]}') from e
+    if any(not 0 <= p < 1e6 for pair in table.values() for p in pair):
+        raise ModelError("CAPSORYN_PRICES has a price that is negative or not a number")
+    return table
+
+
+def is_priced(name: str) -> bool:
+    if name.startswith("fake") or sum(price_table().get(name, (0, 0))) > 0:
+        return True
+    try:
+        import litellm
+
+        return (litellm.get_model_info(name).get("input_cost_per_token") or 0) > 0
+    except Exception:
+        return False
+
+
 class LiteLLMModel:
     def __init__(self, name: str):
         self.name = name
@@ -225,6 +251,10 @@ class LiteLLMModel:
             self.max_input_tokens = int(info.get("max_input_tokens") or DEFAULT_CONTEXT)
         except Exception:
             pass  # unknown to LiteLLM's table: keep the conservative default
+        cap = int(os.environ.get("CAPSORYN_MAX_INPUT_TOKENS") or 0)
+        if cap:  # a server can bound what one call may cost
+            self.max_input_tokens = min(self.max_input_tokens, cap)
+        self.price = price_table().get(name)
 
     def complete(self, transcript: list[dict], tools: list[dict]) -> ModelTurn:
         import litellm  # heavy import; only when a real model is used
@@ -265,6 +295,9 @@ class LiteLLMModel:
             cost = float(litellm.completion_cost(completion_response=resp) or 0.0)
         except Exception:
             cost = 0.0
+        if self.price:
+            cost = ((getattr(usage, "prompt_tokens", 0) or 0) * self.price[0]
+                    + (getattr(usage, "completion_tokens", 0) or 0) * self.price[1]) / 1e6
         return ModelTurn(
             text=msg.content or "",
             tool_calls=calls,

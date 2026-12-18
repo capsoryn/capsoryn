@@ -10,6 +10,7 @@ Write order for a checkpoint, chosen so a crash at any point leaves a recoverabl
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -117,6 +118,10 @@ def _restore_state(cap: Capsule, cp_id: str) -> None:
 
 def _reset_to(cap: Capsule, record: dict) -> int:
     """Make workspace and state match `record`. Returns transcript lines dropped."""
+    for d, subs, _ in os.walk(cap.workspace):  # the sandbox may have made folders we can't empty
+        for s in subs:
+            if not os.path.islink(os.path.join(d, s)):
+                os.chmod(os.path.join(d, s), 0o755)
     git(cap.workspace, "reset", "-q", "--hard", record["workspace_commit"])
     git(cap.workspace, "clean", "-q", "-fdx")
     _restore_state(cap, record["id"])
@@ -125,6 +130,11 @@ def _reset_to(cap: Capsule, record: dict) -> int:
     if len(lines) != keep:
         cap.transcript_path.write_text("".join(lines[:keep]), encoding="utf-8")
     return max(0, len(lines) - keep)
+
+
+def discard_step(cap: Capsule) -> None:
+    """Put files and conversation back to the current checkpoint now, whatever the step left."""
+    _reset_to(cap, load(cap, cap.manifest["head"]))
 
 
 def restore(cap: Capsule, cp_id: str) -> dict:

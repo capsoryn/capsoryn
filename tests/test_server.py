@@ -206,7 +206,7 @@ def test_stream_survives_the_capsule_leaving_and_coming_back(capsoryn_home):
         from capsoryn.capsule import HOME_OVERRIDE
 
         HOME_OVERRIDE.set(capsoryn_home)
-        body = (await endpoint("web", Open(), after=-1, follow=True, _=None)).body_iterator
+        body = (await endpoint("web", Open(), after=-1, follow=True, who=None)).body_iterator
         while "event: status" not in await anext(body):
             pass
         away = cap.root.with_name("away")

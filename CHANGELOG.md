@@ -33,6 +33,15 @@ The first public release. Capsule spec 0.1.
 - `rh-mainnet` points at the mainnet registry, `0x2a125dD8bE1FCA55ba5cfAf2BFAc815Afe1D9430`.
 - Testnet registry: `0x07b3205dC7f1aC7C7fa8492445d9544B6553c2Cb` (chain 46630).
 
+### Hosted mode
+- Sign in with email or a wallet through Privy (`--privy-app-id`), as an alternative to Sign-In with Ethereum.
+- A run queue, and daily limits per account, per run and for the whole server.
+- `CAPSORYN_PRICES` sets prices for models LiteLLM can't price, so USD budgets work for them.
+- Capsules can be deleted from the dashboard.
+- Fixed: runs going at the same time could each spend an account's whole balance, and a run cut off by a restart was never charged.
+- Fixed: a command that printed a lot used the same amount of the server's memory several times over, and a named pipe in the workspace hung a run forever.
+- The sandbox's system files are read-only, and it gets no swap beyond its memory limit.
+
 ### Dashboard and API
 - `capsoryn serve`: REST and live event stream for `capsoryn-web`. The stream carries on when a capsule moves away and comes back.
 - Hosted mode: wallet sign-in (SIWE), one folder per wallet, Docker only, a model allowlist and a daily cap. Credits are off-chain and non-transferable, and charges round up.

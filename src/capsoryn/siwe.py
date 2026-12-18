@@ -16,7 +16,7 @@ import time
 from datetime import UTC, datetime
 
 NONCE_TTL = 600
-SESSION_TTL = 7 * 24 * 3600
+SESSION_TTL = 24 * 3600
 _nonces: dict[str, float] = {}
 _lock = threading.Lock()
 
@@ -85,7 +85,9 @@ def verify(message: str, signature: str, domain: str, chain_ids: set[int]) -> st
 
 def make_session(address: str, secret: bytes) -> str:
     exp = int(time.time()) + SESSION_TTL
-    body = f"{address.lower()}.{exp}"
+    if address.startswith("0x"):
+        address = address.lower()
+    body = f"{address}.{exp}"
     sig = hmac.new(secret, body.encode(), hashlib.sha256).hexdigest()
     return f"{body}.{sig}"
 

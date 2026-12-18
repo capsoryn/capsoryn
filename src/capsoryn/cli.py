@@ -415,10 +415,17 @@ def inspect(path: Path) -> None:
 def serve(
     host: Annotated[str, typer.Option(help="Bind address.")] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Port.")] = 7777,
-    hosted: Annotated[bool, typer.Option("--hosted", help="Multi-user: wallet sign-in + credits.")] = False,
+    hosted: Annotated[bool, typer.Option("--hosted", help="Multi-user: sign-in, queue and limits.")] = False,
     domain: Annotated[str, typer.Option(help="Hosted: the site's domain for sign-in.")] = "localhost:3000",
     models: Annotated[str, typer.Option(help="Hosted: comma-separated models users may pick.")] = "",
     daily_cap: Annotated[float | None, typer.Option(help="Hosted: global USD spend cap per day.")] = None,
+    allowance: Annotated[float | None, typer.Option(
+        help="Hosted: USD each account may spend per day. Without it: granted credits.")] = None,
+    run_cap: Annotated[float | None, typer.Option(help="Hosted: USD one run may spend.")] = None,
+    runs_per_day: Annotated[int, typer.Option(help="Hosted: runs per account and day.")] = 10,
+    concurrent: Annotated[int, typer.Option(help="Hosted: agents running at once; others wait.")] = 1,
+    privy_app_id: Annotated[str, typer.Option(
+        envvar="CAPSORYN_PRIVY_APP_ID", help="Hosted: sign in with this Privy app (email or wallet).")] = "",
 ) -> None:
     """Start the API the web dashboard talks to."""
     try:
@@ -429,14 +436,19 @@ def serve(
     secret = os.environ.get("CAPSORYN_SESSION_SECRET", "")
     cfg = Config(hosted=hosted, base_home=home(), domain=domain,
                  allowed_models=[m.strip() for m in models.split(",") if m.strip()],
-                 daily_cap_usd=daily_cap, cookie_secure=hosted and not domain.startswith("localhost"))
+                 daily_cap_usd=daily_cap, cookie_secure=hosted and not domain.startswith("localhost"),
+                 daily_allowance_usd=allowance, max_run_usd=run_cap, runs_per_day=runs_per_day,
+                 max_concurrent=concurrent, privy_app_id=privy_app_id)
     if secret:
         cfg.secret = secret.encode()
     if hosted and host not in ("127.0.0.1", "localhost") and not secret:
         fail("set CAPSORYN_SESSION_SECRET when serving hosted mode publicly")
     typer.echo(f"capsoryn API on http://{host}:{port} ({'hosted' if hosted else 'local'} mode, "
                f"data in {home()})")
-    run_server(host, port, cfg)
+    try:
+        run_server(host, port, cfg)
+    except ValueError as e:
+        fail(str(e))
 
 
 credits_app = typer.Typer(help="Hosted mode: manage prepaid, non-transferable credits.")

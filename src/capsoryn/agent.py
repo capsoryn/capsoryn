@@ -13,8 +13,8 @@ from .capsule import Capsule, CapsuleError, _migrate_legacy, git_dir, secure_git
 from .context import build_view
 from .gateway import ModelError, get_model
 from .redact import redact
-from .sandbox import SandboxLost, cleanup_orphans, make_sandbox
-from .tools import TOOLS, execute
+from .sandbox import SandboxLost, WorkspaceFull, cleanup_orphans, make_sandbox
+from .tools import TOOLS, command_timeout, execute
 
 DEFAULT_MAX_STEPS = 30
 PAUSE_FILE = ".pause"
@@ -201,6 +201,8 @@ def run(
                     if res.finished:
                         finished = True
                         reason = res.output
+                if getattr(sandbox, "full", False):
+                    sandbox.check_size()
                 # One checkpoint per step: a crash loses at most the step in progress.
                 emit_cp(checkpoint.create(cap, turn.model, usage()))
 
@@ -208,7 +210,7 @@ def run(
                 acc = task.get("acceptance")
                 if acc:
                     t_acc = time.monotonic()
-                    r = sandbox.exec(acc["command"], float(acc.get("timeout_s", 300)))
+                    r = sandbox.exec(acc["command"], command_timeout(acc.get("timeout_s", 300)))
                     acc_ms = int((time.monotonic() - t_acc) * 1000)
                     passed = r.exit_code == 0
                     log("acceptance", {
@@ -223,6 +225,11 @@ def run(
                     status = "completed"
         except KeyboardInterrupt as e:
             status, reason, interrupted = "interrupted", "stopped by user", e
+        except WorkspaceFull as e:
+            log("error", {"where": "sandbox", "message": str(e)})
+            status, reason = "failed", f"{e}. The last step was undone."
+            sandbox.stop()
+            checkpoint.discard_step(cap)
         except SandboxLost as e:
             # Nothing from the step in progress is checkpointed; the next run's recovery
             # rolls it back and the step runs again in a fresh sandbox.
